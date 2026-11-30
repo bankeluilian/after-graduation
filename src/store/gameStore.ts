@@ -1,0 +1,1159 @@
+import { create } from 'zustand';
+import {
+  ActionExecutionLog,
+  ActionId,
+  ActiveJob,
+  BackgroundId,
+  CharacterProfile,
+  CityId,
+  GameEventChoice,
+  GamePhase,
+  GameState,
+  HouseListing,
+  InventoryItem,
+  JobListing,
+  LeftoverDecision,
+  MajorId,
+  PackedPlacement,
+  TimeSlot,
+} from '../engine/types';
+import { CITIES } from '../content/cities';
+import { FURNITURE_CATALOG, MALL_ITEMS, PACKING_CATALOG, PACKING_ITEMS } from '../content/items';
+import { HOUSE_LISTINGS } from '../content/houses';
+import { JOB_LISTINGS } from '../content/jobs';
+import { createInitialChatMessages, createInitialNpcRelations } from '../content/npcs';
+import {
+  applyTransaction,
+  repayCreditCard,
+  roundMoney,
+  transferBetweenCashAndSavings,
+} from '../engine/economy';
+import { calculatePackingSummary } from '../engine/packing';
+import { signLeaseContract } from '../engine/housing';
+import { createActiveJob, negotiateJobOffer, resolveLaborDispute } from '../engine/employment';
+import { addSkillXp, applyStatsDelta, canScheduleActionInSlot, executeSlotAction } from '../engine/actions';
+import { settleEndOfDay } from '../engine/settlement';
+import { resolveEventChoice } from '../engine/events';
+import { formatDateLabel, isWorkday, rollCityWeather } from '../engine/clock';
+import { clearGameAuto, loadGameAuto, saveGameAuto, SAVE_VERSION } from '../storage/saveDb';
+
+export function createInitialGameState(seed = 20260701): GameState {
+  const defaultCity = CITIES.hangzhou;
+  const w = rollCityWeather(seed, defaultCity, 7);
+
+  return {
+    version: SAVE_VERSION,
+    phase: 'title',
+    rngState: w.nextState,
+    day: 1,
+    year: 1,
+    month: 7,
+    dayOfMonth: 1,
+    weekdayIndex: 0,
+    weather: w.weather,
+    temperature: w.temperature,
+    character: {
+      name: '林小夏',
+      age: 22,
+      education: '本科',
+      major: 'media',
+      genderStyle: '女生',
+      background: 'ordinary',
+      personality: '乐观探索',
+      monthlyAllowance: 0,
+    },
+    cityId: 'hangzhou',
+    accounts: {
+      cash: 6000,
+      savings: 0,
+      creditDebt: 0,
+      creditLimit: 5000,
+      housingFund: 0,
+      housingDeposit: 0,
+      assetsValue: 0,
+    },
+    ledger: [
+      {
+        id: 'tx_init',
+        day: 1,
+        year: 1,
+        month: 7,
+        dayOfMonth: 1,
+        account: 'cash',
+        type: 'income',
+        category: 'allowance',
+        amount: 6000,
+        balanceAfter: 6000,
+        title: '毕业启动资金',
+        note: '带着积蓄与期待离开校园',
+      },
+    ],
+    stats: {
+      health: 88,
+      energy: 90,
+      mood: 78,
+      stress: 22,
+      hunger: 80,
+      hygiene: 85,
+      sleepQuality: 80,
+    },
+    skills: {
+      cooking: { level: 1, xp: 10 },
+      repair: { level: 1, xp: 0 },
+      resilience: { level: 1, xp: 10 },
+      career: { level: 1, xp: 15 },
+      finance: { level: 1, xp: 10 },
+    },
+    packedItems: ['laptop', 'clothes_daily', 'toiletries'],
+    inventory: [],
+    dormExaminedHotspots: [],
+    lease: null,
+    job: null,
+    appliedJobIds: [],
+    pendingOfferJobId: null,
+    pendingOfferSalary: null,
+    dayPlan: {
+      morning: null,
+      afternoon: null,
+      evening: null,
+      lateNight: null,
+    },
+    completedSlots: [],
+    dailyLogs: [],
+    npcs: createInitialNpcRelations(),
+    chatMessages: createInitialChatMessages(defaultCity.name),
+    pet: {
+      adopted: false,
+      name: '年糕',
+      species: 'cat',
+      hunger: 85,
+      hygiene: 90,
+      health: 95,
+      mood: 88,
+      intimacy: 20,
+      daysOwned: 0,
+    },
+    sideHustle: {
+      followers: 24,
+      postsPublished: 0,
+      freelanceDone: 0,
+      stallRuns: 0,
+      totalIncome: 0,
+    },
+    album: [
+      {
+        id: 'photo_grad_day',
+        day: 1,
+        dateLabel: formatDateLabel(1, 7, 1, 0),
+        title: '毕业离校这一天',
+        caption: '拖着塞满行李箱的回忆，准备奔赴下一场山海。',
+        category: '毕业',
+        image: './assets/scenes/dorm_opening.png',
+      },
+    ],
+    achievements: ['踏出校门'],
+    tax: {
+      year: 1,
+      cumulativeGross: 0,
+      cumulativeSocial: 0,
+      cumulativeSpecialDeduction: 0,
+      cumulativeTaxPaid: 0,
+      settledYears: [],
+      previousYearArchive: null,
+    },
+    monthlyBudget: 3500,
+    pendingEvent: null,
+    lastEventDay: {},
+    preservedMeatMealsLeft: 0,
+  };
+}
+
+export type ActiveScreen =
+  | 'home'
+  | 'schedule'
+  | 'phone'
+  | 'map'
+  | 'profile'
+  | 'jobs'
+  | 'housing'
+  | 'finance'
+  | 'skills'
+  | 'social'
+  | 'shop'
+  | 'sidehustle'
+  | 'pet'
+  | 'album'
+  | 'gov'
+  | 'secondhand';
+
+interface GameStore {
+  game: GameState;
+  activeScreen: ActiveScreen;
+  toast: string | null;
+  hasSavedGame: boolean;
+  savedPreviewLabel: string | null;
+  lastSettlementNotices: string[];
+  setActiveScreen: (screen: ActiveScreen) => void;
+  setToast: (msg: string | null) => void;
+  clearSettlementNotices: () => void;
+
+  // Save / Init
+  hydrateFromSave: () => Promise<void>;
+  startNewGame: () => void;
+  continueSavedGame: () => Promise<void>;
+  resetAllAndRestart: () => Promise<void>;
+
+  // Onboarding Flow
+  setPhase: (phase: GamePhase) => void;
+  examineDormHotspot: (hotspotId: string) => void;
+  configureCharacter: (patch: Partial<CharacterProfile> & { initialFunds?: number }) => void;
+  finishPacking: (
+    placements: PackedPlacement[],
+    leftoverDecisions: Record<string, LeftoverDecision>
+  ) => void;
+  chooseCityAndDepart: (cityId: CityId) => void;
+
+  // Daily Loop & Schedule
+  setSlotAction: (slot: TimeSlot, actionId: ActionId | null) => void;
+  executeSingleSlot: (slot: TimeSlot) => void;
+  executeFullDayAndAdvance: () => ActionExecutionLog[];
+
+  // Housing
+  signLease: (
+    house: HouseListing,
+    agreedRent: number,
+    discoveredDefectIds: string[],
+    repairedDefectIds: string[]
+  ) => { ok: boolean; reason?: string };
+  buyFurniture: (furnitureId: string) => { ok: boolean; reason?: string };
+
+  // Jobs & Labor Rights
+  acceptInterviewOffer: (job: JobListing, salary: number) => void;
+  negotiateAndAcceptOffer: (job: JobListing, baseOffer: number, maxOffer: number, requested: number) => {
+    accepted: boolean;
+    finalSalary: number;
+    reply: string;
+  };
+  resignCurrentJob: () => void;
+  fileLaborDispute: (method: '协商' | '投诉' | '仲裁') => string;
+
+  // Economy & Shopping
+  transferSavings: (direction: 'to_savings' | 'to_cash', amount: number) => void;
+  repayCredit: (amount: number) => void;
+  setMonthlyBudget: (budget: number) => void;
+  withdrawHousingFund: () => { ok: boolean; message: string };
+  buyMallItem: (mallId: string) => { ok: boolean; message: string };
+  sellPackedOrInventoryItem: (itemId: string) => void;
+
+  // Social & Pets
+  replyToChat: (msgId: string, choiceId: string) => void;
+  chatWithNpc: (npcId: string) => string;
+  goOnDateOrHangout: (npcId: string) => { ok: boolean; message: string };
+  adoptPet: (species: 'cat' | 'dog', name: string) => { ok: boolean; message: string };
+
+  // Events
+  resolvePendingEvent: (choice: GameEventChoice) => string;
+}
+
+const persist = (state: GameState) => {
+  if (state.phase !== 'title') {
+    void saveGameAuto(state);
+  }
+};
+
+export const useGameStore = create<GameStore>((set, get) => ({
+  game: createInitialGameState(),
+  activeScreen: 'home',
+  toast: null,
+  hasSavedGame: false,
+  savedPreviewLabel: null,
+  lastSettlementNotices: [],
+
+  setActiveScreen: (screen) => set({ activeScreen: screen }),
+  setToast: (msg) => set({ toast: msg }),
+  clearSettlementNotices: () => set({ lastSettlementNotices: [] }),
+
+  hydrateFromSave: async () => {
+    const env = await loadGameAuto();
+    if (env && env.state) {
+      const s = env.state;
+      set({
+        hasSavedGame: true,
+        savedPreviewLabel: `${s.character.name} · ${CITIES[s.cityId]?.name ?? '杭城'} · 第${s.day}天`,
+      });
+    }
+  },
+
+  startNewGame: () => {
+    const fresh = createInitialGameState(Date.now() & 0x7fffffff);
+    fresh.phase = 'dorm_opening';
+    set({ game: fresh, activeScreen: 'home', lastSettlementNotices: [] });
+  },
+
+  continueSavedGame: async () => {
+    const env = await loadGameAuto();
+    if (env && env.state) {
+      set({ game: env.state, activeScreen: 'home', toast: '欢迎回来，继续经营你的小日子～' });
+    }
+  },
+
+  resetAllAndRestart: async () => {
+    await clearGameAuto();
+    const fresh = createInitialGameState(Date.now() & 0x7fffffff);
+    set({
+      game: fresh,
+      activeScreen: 'home',
+      hasSavedGame: false,
+      savedPreviewLabel: null,
+      lastSettlementNotices: [],
+    });
+  },
+
+  setPhase: (phase) =>
+    set((s) => {
+      const next = { ...s.game, phase };
+      persist(next);
+      return { game: next };
+    }),
+
+  examineDormHotspot: (hotspotId) =>
+    set((s) => {
+      if (s.game.dormExaminedHotspots.includes(hotspotId)) return s;
+      const next = {
+        ...s.game,
+        dormExaminedHotspots: [...s.game.dormExaminedHotspots, hotspotId],
+      };
+      return { game: next };
+    }),
+
+  configureCharacter: (patch) =>
+    set((s) => {
+      const { initialFunds, ...charPatch } = patch;
+      const nextChar: CharacterProfile = { ...s.game.character, ...charPatch };
+
+      // Background effects
+      let funds = initialFunds ?? s.game.accounts.cash;
+      let nextSkills = { ...s.game.skills };
+      let allowance = nextChar.monthlyAllowance;
+
+      if (charPatch.background) {
+        const bg: BackgroundId = charPatch.background;
+        if (bg === 'welloff' && initialFunds === undefined) funds = 15000;
+        if (bg === 'ordinary' && initialFunds === undefined) funds = 6000;
+        if (bg === 'independent') {
+          allowance = 0;
+          nextSkills = addSkillXp(nextSkills, 'resilience', 40).skills;
+        } else if (bg === 'family_support') {
+          allowance = 1200;
+        } else if (bg === 'skilled') {
+          nextSkills = addSkillXp(nextSkills, 'career', 70).skills;
+        } else if (bg === 'fresh_zero') {
+          nextSkills = {
+            cooking: { level: 1, xp: 0 },
+            repair: { level: 1, xp: 0 },
+            resilience: { level: 1, xp: 0 },
+            career: { level: 1, xp: 0 },
+            finance: { level: 1, xp: 0 },
+          };
+        }
+      }
+
+      if (charPatch.major) {
+        const major: MajorId = charPatch.major;
+        if (major === 'cs' || major === 'business') {
+          nextSkills = addSkillXp(nextSkills, 'finance', 20).skills;
+        }
+      }
+
+      nextChar.monthlyAllowance = allowance;
+
+      const nextAccounts = {
+        ...s.game.accounts,
+        cash: roundMoney(funds),
+      };
+      const nextLedger = s.game.ledger.map((item, idx) =>
+        idx === s.game.ledger.length - 1 && item.id === 'tx_init'
+          ? { ...item, amount: roundMoney(funds), balanceAfter: roundMoney(funds) }
+          : item
+      );
+
+      const next: GameState = {
+        ...s.game,
+        character: nextChar,
+        accounts: nextAccounts,
+        ledger: nextLedger,
+        skills: nextSkills,
+      };
+      return { game: next };
+    }),
+
+  finishPacking: (placements, leftoverDecisions) =>
+    set((s) => {
+      const summary = calculatePackingSummary(
+        placements,
+        leftoverDecisions,
+        PACKING_ITEMS,
+        PACKING_CATALOG
+      );
+      const ownedSet = new Set([...summary.packedIds, ...summary.shippedIds]);
+      const ctx = {
+        day: s.game.day,
+        year: s.game.year,
+        month: s.game.month,
+        dayOfMonth: s.game.dayOfMonth,
+      };
+
+      let nextAcc = { ...s.game.accounts };
+      let nextLedger = [...s.game.ledger];
+
+      if (summary.resaleIncome > 0) {
+        const res = applyTransaction(nextAcc, nextLedger, ctx, {
+          account: 'cash',
+          type: 'income',
+          category: 'resale',
+          amount: summary.resaleIncome,
+          title: '离校校园二手清仓收入',
+          note: `出掉 ${summary.soldIds.length} 件闲置物品`,
+        });
+        nextAcc = res.accounts;
+        nextLedger = res.ledger;
+      }
+
+      if (summary.shippingCost > 0) {
+        const res = applyTransaction(nextAcc, nextLedger, ctx, {
+          account: 'cash',
+          type: 'expense',
+          category: 'shipping',
+          amount: summary.shippingCost,
+          title: '跨城行李快递寄送费',
+          note: `寄送 ${summary.shippedIds.length} 件大件行李`,
+        });
+        nextAcc = res.accounts;
+        nextLedger = res.ledger;
+      }
+
+      let nextSkills = { ...s.game.skills };
+      if (ownedSet.has('toolbox')) {
+        nextSkills = addSkillXp(nextSkills, 'repair', 35).skills;
+      }
+      if (ownedSet.has('books')) {
+        nextSkills = addSkillXp(nextSkills, 'career', 25).skills;
+      }
+
+      let nextStats = { ...s.game.stats };
+      if (ownedSet.has('toiletries')) {
+        nextStats = applyStatsDelta(nextStats, { hygiene: 10 });
+      }
+      if (ownedSet.has('album')) {
+        nextStats = applyStatsDelta(nextStats, { mood: 6 });
+      }
+
+      const inventory: InventoryItem[] = Array.from(ownedSet).map((id) => {
+        const def = PACKING_CATALOG[id];
+        return {
+          id: def.id,
+          name: def.name,
+          icon: def.icon,
+          kind: id === 'preserved_meat' ? 'food' : 'tool',
+          quantity: 1,
+          resaleValue: def.resaleValue,
+          description: def.perkSummary,
+        };
+      });
+
+      const next: GameState = {
+        ...s.game,
+        phase: 'city_select',
+        packedItems: Array.from(ownedSet),
+        inventory,
+        accounts: nextAcc,
+        ledger: nextLedger,
+        skills: nextSkills,
+        stats: nextStats,
+        preservedMeatMealsLeft: ownedSet.has('preserved_meat') ? 6 : 0,
+      };
+      return { game: next };
+    }),
+
+  chooseCityAndDepart: (cityId) =>
+    set((s) => {
+      const city = CITIES[cityId];
+      const ctx = {
+        day: s.game.day,
+        year: s.game.year,
+        month: s.game.month,
+        dayOfMonth: s.game.dayOfMonth,
+      };
+      const ticketRes = applyTransaction(s.game.accounts, s.game.ledger, ctx, {
+        account: 'cash',
+        type: 'expense',
+        category: 'commute',
+        amount: city.transitTicketFromDorm,
+        title: `前往${city.name}的单程车票`,
+        note: '毕业出发！',
+      });
+      const w = rollCityWeather(s.game.rngState, city, s.game.month);
+      const next: GameState = {
+        ...s.game,
+        phase: 'playing',
+        cityId,
+        weather: w.weather,
+        temperature: w.temperature,
+        rngState: w.nextState,
+        accounts: ticketRes.accounts,
+        ledger: ticketRes.ledger,
+        chatMessages: createInitialChatMessages(city.name),
+        album: [
+          {
+            id: `photo_arrive_${cityId}`,
+            day: 1,
+            dateLabel: formatDateLabel(s.game.year, s.game.month, s.game.dayOfMonth, s.game.weekdayIndex),
+            title: `初抵${city.name}`,
+            caption: `拖着行李箱走出${city.name}车站，风里都是自由又未知的新生活气息。`,
+            category: '生活',
+            image: city.thumb,
+          },
+          ...s.game.album,
+        ],
+      };
+      persist(next);
+      return {
+        game: next,
+        activeScreen: 'home',
+        toast: `欢迎来到${city.name}！先去手机「安居家」找个落脚处，再去「招聘通」投递简历吧～`,
+      };
+    }),
+
+  setSlotAction: (slot, actionId) =>
+    set((s) => {
+      if (actionId !== null) {
+        const chk = canScheduleActionInSlot(s.game, slot, actionId);
+        if (!chk.allowed) {
+          return { toast: chk.reason ?? '此时段无法安排该行动' };
+        }
+      }
+      const next: GameState = {
+        ...s.game,
+        dayPlan: {
+          ...s.game.dayPlan,
+          [slot]: actionId,
+        },
+      };
+      persist(next);
+      return { game: next };
+    }),
+
+  executeSingleSlot: (slot) =>
+    set((s) => {
+      const actionId = s.game.dayPlan[slot];
+      if (!actionId) {
+        return { toast: '请先为该时段选择一个行动' };
+      }
+      if (s.game.completedSlots.includes(slot)) {
+        return { toast: '这个时段已经完成啦' };
+      }
+      const city = CITIES[s.game.cityId];
+      const { state: next, log } = executeSlotAction(s.game, slot, actionId, city);
+      persist(next);
+      return { game: next, toast: log.summary };
+    }),
+
+  executeFullDayAndAdvance: () => {
+    const s = get();
+    const city = CITIES[s.game.cityId];
+    let cur = { ...s.game };
+    const logs: ActionExecutionLog[] = [];
+    const slots: TimeSlot[] = ['morning', 'afternoon', 'evening', 'lateNight'];
+
+    for (const slot of slots) {
+      if (cur.completedSlots.includes(slot)) continue;
+      const act = cur.dayPlan[slot];
+      if (act) {
+        const res = executeSlotAction(cur, slot, act, city);
+        cur = res.state;
+        logs.push(res.log);
+      }
+    }
+
+    const settled = settleEndOfDay(cur, city);
+    persist(settled.state);
+    set({
+      game: settled.state,
+      lastSettlementNotices: settled.notices,
+      toast: `已度过第 ${s.game.day} 天，迎来新的一天！`,
+    });
+    return logs;
+  },
+
+  signLease: (house, agreedRent, discoveredDefectIds, repairedDefectIds) => {
+    const s = get();
+    const ctx = {
+      day: s.game.day,
+      year: s.game.year,
+      month: s.game.month,
+      dayOfMonth: s.game.dayOfMonth,
+    };
+    const res = signLeaseContract({
+      house,
+      agreedRent,
+      discoveredDefectIds,
+      repairedDefectIds,
+      accounts: s.game.accounts,
+      ledger: s.game.ledger,
+      ctx,
+      existingLease: s.game.lease,
+    });
+    if (!res.ok || !res.lease) {
+      return { ok: false, reason: res.reason };
+    }
+
+    let nextAchievements = [...s.game.achievements];
+    if (!nextAchievements.includes('安身之所')) {
+      nextAchievements.push('安身之所');
+    }
+    const nextAlbum = !s.game.album.some((a) => a.id === 'milestone_first_house')
+      ? [
+          {
+            id: 'milestone_first_house',
+            day: s.game.day,
+            dateLabel: formatDateLabel(s.game.year, s.game.month, s.game.dayOfMonth, s.game.weekdayIndex),
+            title: `租下了自己的小窝：${house.title}`,
+            caption: `虽然房间不大，但关上门的那一刻，在这座城市终于有了一个真正属于自己的落脚点。`,
+            category: '安居' as const,
+            image: house.sceneImage,
+          },
+          ...s.game.album,
+        ]
+      : s.game.album;
+
+    const nextNpcs = { ...s.game.npcs };
+    if (nextNpcs.landlady) {
+      nextNpcs.landlady = {
+        ...nextNpcs.landlady,
+        met: true,
+        affinity: Math.min(100, nextNpcs.landlady.affinity + 8),
+      };
+    }
+
+    const next: GameState = {
+      ...s.game,
+      accounts: res.accounts,
+      ledger: res.ledger,
+      lease: res.lease,
+      npcs: nextNpcs,
+      stats: applyStatsDelta(s.game.stats, { mood: +14, stress: -10 }),
+      achievements: nextAchievements,
+      album: nextAlbum,
+    };
+    persist(next);
+    set({
+      game: next,
+      toast: `签约成功！入住「${house.title}」，月租 ¥${agreedRent}！`,
+    });
+    return { ok: true };
+  },
+
+  buyFurniture: (furnitureId) => {
+    const s = get();
+    if (!s.game.lease) {
+      return { ok: false, reason: '还没有稳定租房，买了家具没地方摆哦，先去租房吧！' };
+    }
+    if (s.game.lease.furnitureIds.includes(furnitureId)) {
+      return { ok: false, reason: '这件家具已经布置在房间里啦～' };
+    }
+    const item = FURNITURE_CATALOG.find((f) => f.id === furnitureId);
+    if (!item) return { ok: false, reason: '未找到家具信息' };
+    if (s.game.accounts.cash + s.game.accounts.savings < item.price) {
+      return { ok: false, reason: `资金不足，购买「${item.name}」需要 ¥${item.price}` };
+    }
+    const ctx = {
+      day: s.game.day,
+      year: s.game.year,
+      month: s.game.month,
+      dayOfMonth: s.game.dayOfMonth,
+    };
+    const tx = applyTransaction(s.game.accounts, s.game.ledger, ctx, {
+      account: 'cash',
+      type: 'expense',
+      category: 'shopping',
+      amount: item.price,
+      title: `添置家具：${item.name}`,
+    });
+    tx.accounts.assetsValue = roundMoney(tx.accounts.assetsValue + Math.round(item.price * 0.6));
+
+    const next: GameState = {
+      ...s.game,
+      accounts: tx.accounts,
+      ledger: tx.ledger,
+      lease: {
+        ...s.game.lease,
+        comfortBonus: s.game.lease.comfortBonus + item.comfortBonus,
+        furnitureIds: [...s.game.lease.furnitureIds, furnitureId],
+      },
+      stats: applyStatsDelta(s.game.stats, { mood: +10, stress: -6 }),
+      inventory: [
+        ...s.game.inventory,
+        {
+          id: `furn_${item.id}`,
+          name: item.name,
+          icon: item.icon,
+          kind: 'furniture',
+          quantity: 1,
+          resaleValue: Math.round(item.price * 0.55),
+          description: `提升房间舒适度 +${item.comfortBonus}`,
+        },
+      ],
+    };
+    persist(next);
+    set({ game: next, toast: `已布置「${item.name}」，出租屋更温馨啦（舒适度 +${item.comfortBonus}）！` });
+    return { ok: true };
+  },
+
+  acceptInterviewOffer: (job, salary) =>
+    set((s) => {
+      const activeJob: ActiveJob = createActiveJob(job, salary, s.game.day);
+      const onWorkday = isWorkday(s.game.weekdayIndex, activeJob.scheduleType, s.game.day);
+      const nextNpcs = { ...s.game.npcs };
+      if (nextNpcs.hr) nextNpcs.hr = { ...nextNpcs.hr, met: true, affinity: Math.min(100, nextNpcs.hr.affinity + 12) };
+      if (nextNpcs.colleague) nextNpcs.colleague = { ...nextNpcs.colleague, met: true, affinity: Math.min(100, nextNpcs.colleague.affinity + 10) };
+
+      const nextAlbum = !s.game.album.some((a) => a.id === 'milestone_first_job')
+        ? [
+            {
+              id: 'milestone_first_job',
+              day: s.game.day,
+              dateLabel: formatDateLabel(s.game.year, s.game.month, s.game.dayOfMonth, s.game.weekdayIndex),
+              title: `拿到 Offer 入职${job.companyName}`,
+              caption: `月薪 ¥${salary} 的「${job.title}」，成为一名正式打工人！`,
+              category: '职场' as const,
+              image: './assets/scenes/street_thumb.png',
+            },
+            ...s.game.album,
+          ]
+        : s.game.album;
+
+      const nextAchievements = s.game.achievements.includes('第一份Offer')
+        ? s.game.achievements
+        : [...s.game.achievements, '第一份Offer'];
+
+      const next: GameState = {
+        ...s.game,
+        job: activeJob,
+        appliedJobIds: s.game.appliedJobIds.includes(job.id)
+          ? s.game.appliedJobIds
+          : [...s.game.appliedJobIds, job.id],
+        pendingOfferJobId: null,
+        pendingOfferSalary: null,
+        npcs: nextNpcs,
+        dayPlan: {
+          ...s.game.dayPlan,
+          morning: onWorkday && !s.game.completedSlots.includes('morning') ? 'work_focus' : s.game.dayPlan.morning,
+          afternoon: onWorkday && !s.game.completedSlots.includes('afternoon') ? 'work_focus' : s.game.dayPlan.afternoon,
+        },
+        stats: applyStatsDelta(s.game.stats, { mood: +16, stress: -8 }),
+        album: nextAlbum,
+        achievements: nextAchievements,
+      };
+      persist(next);
+      return {
+        game: next,
+        toast: `恭喜入职「${job.companyName} · ${job.title}」，月薪 ¥${salary}（每月${job.paydayOfMonth}号发薪）！`,
+      };
+    }),
+
+  negotiateAndAcceptOffer: (job, baseOffer, maxOffer, requested) => {
+    const result = negotiateJobOffer({
+      offeredSalary: baseOffer,
+      maxNegotiableSalary: maxOffer,
+      requestedSalary: requested,
+    });
+    if (result.accepted) {
+      get().acceptInterviewOffer(job, result.finalSalary);
+    }
+    return result;
+  },
+
+  resignCurrentJob: () =>
+    set((s) => {
+      if (!s.game.job) return s;
+      const oldCompany = s.game.job.companyName;
+      const next: GameState = {
+        ...s.game,
+        job: null,
+        dayPlan: {
+          ...s.game.dayPlan,
+          morning: s.game.completedSlots.includes('morning') ? s.game.dayPlan.morning : null,
+          afternoon: s.game.completedSlots.includes('afternoon') ? s.game.dayPlan.afternoon : null,
+        },
+      };
+      persist(next);
+      return { game: next, toast: `已办理从「${oldCompany}」离职手续，可以重新筛选理想岗位了。` };
+    }),
+
+  fileLaborDispute: (method) => {
+    const s = get();
+    if (!s.game.job) return '当前没有在职劳动关系，可回顾保存的流水凭证。';
+    const res = resolveLaborDispute(s.game.job, method);
+    let next = { ...s.game };
+    if (res.success && res.compensation > 0) {
+      const ctx = { day: next.day, year: next.year, month: next.month, dayOfMonth: next.dayOfMonth };
+      const tx = applyTransaction(next.accounts, next.ledger, ctx, {
+        account: 'cash',
+        type: 'income',
+        category: 'bonus',
+        amount: res.compensation,
+        title: `劳动维权(${method})获赔`,
+        note: res.summary,
+      });
+      next.accounts = tx.accounts;
+      next.ledger = tx.ledger;
+      next.job = { ...next.job!, overtimeCount: 0 };
+    }
+    persist(next);
+    set({ game: next, toast: res.summary });
+    return res.summary;
+  },
+
+  transferSavings: (direction, amount) =>
+    set((s) => {
+      const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+      const res = transferBetweenCashAndSavings(s.game.accounts, s.game.ledger, ctx, direction, amount);
+      if (!res.ok) {
+        return {
+          toast:
+            direction === 'to_savings'
+              ? `现金账户余额不足 ¥${amount}（当前现金 ¥${s.game.accounts.cash.toLocaleString()}）`
+              : `储蓄账户余额不足 ¥${amount}（当前储蓄 ¥${s.game.accounts.savings.toLocaleString()}）`,
+        };
+      }
+      const next = { ...s.game, accounts: res.accounts, ledger: res.ledger };
+      persist(next);
+      return {
+        game: next,
+        toast: direction === 'to_savings' ? `已存入储蓄账户 ¥${amount}` : `已从储蓄取出 ¥${amount} 至现金`,
+      };
+    }),
+
+  repayCredit: (amount) =>
+    set((s) => {
+      const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+      const res = repayCreditCard(s.game.accounts, s.game.ledger, ctx, amount);
+      if (res.paid <= 0) return { toast: '无需还款或现金余额不足' };
+      const next = { ...s.game, accounts: res.accounts, ledger: res.ledger };
+      persist(next);
+      return { game: next, toast: `已偿还信用账单 ¥${res.paid}` };
+    }),
+
+  setMonthlyBudget: (budget) =>
+    set((s) => {
+      const next = { ...s.game, monthlyBudget: Math.max(1000, Math.round(budget)) };
+      persist(next);
+      return { game: next, toast: `月度生活预算已设为 ¥${next.monthlyBudget}` };
+    }),
+
+  withdrawHousingFund: () => {
+    const s = get();
+    if (!s.game.lease) {
+      return { ok: false, message: '需在当前城市有有效租房记录才可申请租房提取公积金。' };
+    }
+    if (s.game.accounts.housingFund < 200) {
+      return { ok: false, message: '公积金账户余额不足 ¥200，等发薪缴存几期后再提取吧！' };
+    }
+    const amount = roundMoney(Math.min(s.game.accounts.housingFund, s.game.lease.monthlyRent));
+    const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+    const nextAcc = {
+      ...s.game.accounts,
+      housingFund: roundMoney(s.game.accounts.housingFund - amount),
+    };
+    const res = applyTransaction(nextAcc, s.game.ledger, ctx, {
+      account: 'cash',
+      type: 'income',
+      category: 'housing_fund_withdraw',
+      amount,
+      title: '政务服务：租房提取公积金',
+      note: `依据「${s.game.lease.houseTitle}」租房合约核定`,
+    });
+    const next = { ...s.game, accounts: res.accounts, ledger: res.ledger };
+    persist(next);
+    set({ game: next, toast: `公积金提取审批秒批！¥${amount} 已转入现金账户。` });
+    return { ok: true, message: `成功提取 ¥${amount}！` };
+  },
+
+  buyMallItem: (mallId) => {
+    const s = get();
+    const item = MALL_ITEMS.find((m) => m.id === mallId);
+    if (!item) return { ok: false, message: '商品已下架' };
+    // Evening discount applies if evening/lateNight slots are active or at least 2 slots completed!
+    const isEveningDiscount =
+      item.eveningDiscount &&
+      (s.game.completedSlots.includes('afternoon') || s.game.completedSlots.includes('evening'));
+    const finalPrice = isEveningDiscount ? Math.round(item.price * 0.7) : item.price;
+
+    if (s.game.accounts.cash + s.game.accounts.savings < finalPrice) {
+      return { ok: false, message: `余额不足 ¥${finalPrice}` };
+    }
+    if (item.applyEffect.petFood && !s.game.pet.adopted) {
+      return { ok: false, message: '你还没有领养猫咪/狗狗哦，领养后就能买罐头啦！' };
+    }
+
+    const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+    const tx = applyTransaction(s.game.accounts, s.game.ledger, ctx, {
+      account: 'cash',
+      type: 'expense',
+      category: item.applyEffect.petFood ? 'pet' : item.eveningDiscount ? 'food' : 'shopping',
+      amount: finalPrice,
+      title: `${isEveningDiscount ? '晚间7折特惠：' : '购买：'}${item.name}`,
+    });
+
+    let nextPet = { ...s.game.pet };
+    if (item.applyEffect.petFood && nextPet.adopted) {
+      nextPet = {
+        ...nextPet,
+        hunger: Math.min(100, nextPet.hunger + 45),
+        mood: Math.min(100, nextPet.mood + 20),
+        intimacy: Math.min(100, nextPet.intimacy + 15),
+      };
+    }
+
+    const nextStats = applyStatsDelta(s.game.stats, {
+      hunger: item.applyEffect.hunger,
+      mood: item.applyEffect.mood,
+      health: item.applyEffect.health,
+      energy: item.applyEffect.energy,
+      hygiene: item.applyEffect.hygiene,
+      stress: item.applyEffect.stress,
+    });
+
+    const next: GameState = {
+      ...s.game,
+      accounts: tx.accounts,
+      ledger: tx.ledger,
+      stats: nextStats,
+      pet: nextPet,
+    };
+    persist(next);
+    const msg = `已购入「${item.name}」（¥${finalPrice}），${item.effectText}！`;
+    set({ game: next, toast: msg });
+    return { ok: true, message: msg };
+  },
+
+  sellPackedOrInventoryItem: (itemId) =>
+    set((s) => {
+      const target = s.game.inventory.find((i) => i.id === itemId);
+      if (!target || target.resaleValue <= 0) {
+        return { toast: '这件物品带有珍贵回忆，或者暂无法二手转让' };
+      }
+      const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+      const tx = applyTransaction(s.game.accounts, s.game.ledger, ctx, {
+        account: 'cash',
+        type: 'income',
+        category: 'resale',
+        amount: target.resaleValue,
+        title: `二手集市出掉：${target.name}`,
+      });
+      const rawPackedId = itemId.startsWith('furn_') ? itemId.slice(5) : itemId;
+      const next: GameState = {
+        ...s.game,
+        accounts: tx.accounts,
+        ledger: tx.ledger,
+        inventory: s.game.inventory.filter((i) => i.id !== itemId),
+        packedItems: s.game.packedItems.filter((p) => p !== rawPackedId),
+      };
+      persist(next);
+      return { game: next, toast: `在二手集市成功出掉「${target.name}」，回血 ¥${target.resaleValue}！` };
+    }),
+
+  replyToChat: (msgId, choiceId) =>
+    set((s) => {
+      const target = s.game.chatMessages.find((m) => m.id === msgId);
+      if (!target || !target.choices || target.resolvedChoiceId) return s;
+      const choice = target.choices.find((c) => c.id === choiceId);
+      if (!choice) return s;
+
+      const updatedMsgs = s.game.chatMessages.map((m) =>
+        m.id === msgId ? { ...m, resolvedChoiceId: choiceId } : m
+      );
+      updatedMsgs.push(
+        {
+          id: `${msgId}_p`,
+          npcId: target.npcId,
+          sender: 'player',
+          day: s.game.day,
+          text: choice.label,
+        },
+        {
+          id: `${msgId}_r`,
+          npcId: target.npcId,
+          sender: 'npc',
+          day: s.game.day,
+          text: choice.replyText,
+        }
+      );
+
+      const rel = s.game.npcs[target.npcId];
+      const nextAff = Math.min(100, (rel?.affinity ?? 20) + choice.affinityDelta);
+      const nextStage =
+        nextAff >= 80 ? '恋人' : nextAff >= 60 ? '挚友' : nextAff >= 32 ? '熟络' : '初识';
+
+      const next: GameState = {
+        ...s.game,
+        chatMessages: updatedMsgs,
+        npcs: {
+          ...s.game.npcs,
+          [target.npcId]: {
+            ...rel,
+            met: true,
+            affinity: nextAff,
+            stage: rel?.stage === '恋人' ? '恋人' : nextStage,
+            lastChatDay: s.game.day,
+          },
+        },
+        stats: applyStatsDelta(s.game.stats, {
+          mood: choice.moodDelta,
+          stress: choice.stressDelta,
+        }),
+      };
+      persist(next);
+      return { game: next };
+    }),
+
+  chatWithNpc: (npcId) => {
+    const s = get();
+    const rel = s.game.npcs[npcId];
+    const nextAff = Math.min(100, (rel?.affinity ?? 15) + 4);
+    const nextStage =
+      rel?.stage === '恋人' ? '恋人' : nextAff >= 65 ? '挚友' : nextAff >= 32 ? '熟络' : '初识';
+    const next: GameState = {
+      ...s.game,
+      npcs: {
+        ...s.game.npcs,
+        [npcId]: {
+          ...rel,
+          met: true,
+          affinity: nextAff,
+          stage: nextStage,
+          lastChatDay: s.game.day,
+        },
+      },
+      stats: applyStatsDelta(s.game.stats, { mood: +4, stress: -3 }),
+    };
+    persist(next);
+    set({ game: next });
+    return `好感度 +4（当前 ${nextAff}/100）`;
+  },
+
+  goOnDateOrHangout: (npcId) => {
+    const s = get();
+    const cost = 88;
+    if (s.game.accounts.cash < cost) {
+      return { ok: false, message: `出门咖啡/聚会需要约 ¥${cost} 现金` };
+    }
+    const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+    const tx = applyTransaction(s.game.accounts, s.game.ledger, ctx, {
+      account: 'cash',
+      type: 'expense',
+      category: 'social',
+      amount: cost,
+      title: '双人约会/咖啡时光',
+    });
+    const rel = s.game.npcs[npcId];
+    const nextAff = Math.min(100, (rel?.affinity ?? 20) + 14);
+    const nextStage = nextAff >= 75 ? '恋人' : nextAff >= 55 ? '心动' : '挚友';
+
+    const next: GameState = {
+      ...s.game,
+      accounts: tx.accounts,
+      ledger: tx.ledger,
+      npcs: {
+        ...s.game.npcs,
+        [npcId]: {
+          ...rel,
+          met: true,
+          affinity: nextAff,
+          stage: nextStage,
+          lastChatDay: s.game.day,
+        },
+      },
+      stats: applyStatsDelta(s.game.stats, { mood: +16, stress: -14 }),
+    };
+    persist(next);
+    set({ game: next, toast: `度过了轻松愉快的一晚！好感度升至 ${nextAff}（${nextStage}）` });
+    return { ok: true, message: `关系升温至「${nextStage}」！` };
+  },
+
+  adoptPet: (species, name) => {
+    const s = get();
+    if (!s.game.lease) {
+      return { ok: false, message: '需要先签下稳定租房合约才能领养宠物哦！' };
+    }
+    if (!s.game.lease.petsAllowed) {
+      return { ok: false, message: `当前租住的「${s.game.lease.houseTitle}」房东不允许养宠物，可在「安居家」换一套宠物友好房源。` };
+    }
+    if (s.game.pet.adopted) {
+      return { ok: false, message: `你已经领养了「${s.game.pet.name}」啦！` };
+    }
+    const initCost = 220; // 疫苗+驱虫+猫砂盆起步套装
+    if (s.game.accounts.cash + s.game.accounts.savings < initCost) {
+      return { ok: false, message: `接毛孩子回家前需准备首套疫苗/猫砂用具费用 ¥${initCost}` };
+    }
+    const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+    const tx = applyTransaction(s.game.accounts, s.game.ledger, ctx, {
+      account: 'cash',
+      type: 'expense',
+      category: 'pet',
+      amount: initCost,
+      title: `领养${species === 'cat' ? '小橘猫' : '小柴犬'}「${name}」（体检疫苗+用品）`,
+    });
+    const next: GameState = {
+      ...s.game,
+      accounts: tx.accounts,
+      ledger: tx.ledger,
+      pet: {
+        adopted: true,
+        name: name.trim() || '年糕',
+        species,
+        hunger: 90,
+        hygiene: 95,
+        health: 100,
+        mood: 95,
+        intimacy: 35,
+        daysOwned: 1,
+      },
+      stats: applyStatsDelta(s.game.stats, { mood: +22, stress: -18 }),
+      achievements: s.game.achievements.includes('有猫有狗人生赢家')
+        ? s.game.achievements
+        : [...s.game.achievements, '有猫有狗人生赢家'],
+      album: [
+        {
+          id: `photo_pet_${s.game.day}`,
+          day: s.game.day,
+          dateLabel: formatDateLabel(s.game.year, s.game.month, s.game.dayOfMonth, s.game.weekdayIndex),
+          title: `家里多了新成员「${name.trim() || '年糕'}」`,
+          caption: '推开门就有小家伙摇尾巴/喵喵叫扑过来，一个人的房间彻底变成了家。',
+          category: '宠物',
+          image: './assets/stickers/cat_peek.png',
+        },
+        ...s.game.album,
+      ],
+    };
+    persist(next);
+    set({ game: next, toast: `领养成功！「${next.pet.name}」以后就在你的出租屋陪你啦～` });
+    return { ok: true, message: '领养成功！' };
+  },
+
+  resolvePendingEvent: (choice) => {
+    const s = get();
+    const { state: next, message } = resolveEventChoice(s.game, choice);
+    persist(next);
+    set({ game: next, toast: message });
+    return message;
+  },
+}));
+
+export function getCityHouses(cityId: CityId) {
+  return HOUSE_LISTINGS.filter((h) => h.cityId === cityId);
+}
+
+export function getCityJobs(cityId: CityId) {
+  return JOB_LISTINGS.filter((j) => j.cityId === cityId);
+}

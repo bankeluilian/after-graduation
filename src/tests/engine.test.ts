@@ -1,0 +1,340 @@
+import { describe, expect, it } from 'vitest';
+import { CITIES } from '../content/cities';
+import { HOUSE_LISTINGS } from '../content/houses';
+import { JOB_LISTINGS } from '../content/jobs';
+import { PACKING_CATALOG, PACKING_ITEMS } from '../content/items';
+import { createInitialGameState } from '../store/gameStore';
+import {
+  applyTransaction,
+  calculateMonthlyPayroll,
+  repayCreditCard,
+  settleAnnualTax,
+  summarizeMonthLedger,
+} from '../engine/economy';
+import {
+  autoPackRemaining,
+  calculatePackingSummary,
+  canPlaceItem,
+  placeOrMoveItem,
+  SUITCASE_COLS,
+  SUITCASE_ROWS,
+} from '../engine/packing';
+import { inspectHouseSpot, MAX_INSPECTION_PROBES, negotiateLeaseOffer, signLeaseContract } from '../engine/housing';
+import { evaluateInterviewPerformance, evaluateResumeMatch, negotiateJobOffer, resolveLaborDispute, createActiveJob } from '../engine/employment';
+import { canScheduleActionInSlot, executeSlotAction } from '../engine/actions';
+import { settleEndOfDay } from '../engine/settlement';
+import { advanceCalendar, rollCityWeather } from '../engine/clock';
+
+describe('After Graduation Deterministic Simulation Engine', () => {
+  it('enforces exact accounting identity: closing = opening + income - expense', () => {
+    const state = createInitialGameState(12345);
+    const opening = state.accounts.cash;
+    const ctx = { day: 1, year: 1, month: 7, dayOfMonth: 1 };
+
+    const t1 = applyTransaction(state.accounts, state.ledger, ctx, {
+      type: 'income',
+      category: 'part_time',
+      amount: 320.5,
+      title: '家教兼职',
+    });
+    const t2 = applyTransaction(t1.accounts, t1.ledger, ctx, {
+      type: 'expense',
+      category: 'food',
+      amount: 45.25,
+      title: '晚餐买菜',
+    });
+
+    expect(t2.accounts.cash).toBe(opening + 320.5 - 45.25);
+    expect(t2.ledger[0].balanceAfter).toBe(t2.accounts.cash);
+
+    const summary = summarizeMonthLedger(t2.ledger, 1, 7);
+    expect(summary.totalExpense).toBe(45.25);
+  });
+
+  it('computes payroll, social insurance, housing fund, and March annual tax settlement accurately', () => {
+    const city = CITIES.hangzhou;
+    let tax = {
+      year: 1,
+      cumulativeGross: 0,
+      cumulativeSocial: 0,
+      cumulativeSpecialDeduction: 0,
+      cumulativeTaxPaid: 0,
+      settledYears: [] as number[],
+    };
+
+    const res = calculateMonthlyPayroll({
+      baseSalary: 10000,
+      mealSubsidy: 500,
+      performance: 90,
+      hasSocialInsurance: true,
+      housingFundRate: 0.12,
+      city,
+      hasActiveLease: true,
+      taxRecord: tax,
+      monthsWorkedThisYear: 1,
+    });
+
+    expect(res.breakdown.grossSalary).toBe(10800);
+    expect(res.breakdown.personalSocial).toBeCloseTo(1134, 2);
+    expect(res.breakdown.personalHousingFund).toBeCloseTo(1296, 2);
+    expect(res.breakdown.employerHousingFund).toBeCloseTo(1296, 2);
+    expect(res.breakdown.totalHousingFundAdded).toBeCloseTo(2592, 2);
+    expect(res.breakdown.netCashPay).toBeCloseTo(
+      10800 + 500 - 1134 - 1296 - res.breakdown.incomeTaxWithheld,
+      2
+    );
+
+    const settlement = settleAnnualTax(res.nextTaxRecord, 1);
+    expect(settlement.taxPaid).toBe(res.breakdown.incomeTaxWithheld);
+    expect(settlement.refundOrOwe).toBe(0);
+  });
+
+  it('handles credit repayment accurately without negative debt', () => {
+    const state = createInitialGameState(99);
+    const ctx = { day: 2, year: 1, month: 7, dayOfMonth: 2 };
+    const debtTx = applyTransaction(state.accounts, state.ledger, ctx, {
+      account: 'credit',
+      type: 'expense',
+      category: 'shopping',
+      amount: 500,
+      title: '分期购置桌椅',
+    });
+    expect(debtTx.accounts.creditDebt).toBe(500);
+
+    const repay = repayCreditCard(debtTx.accounts, debtTx.ledger, ctx, 650);
+    expect(repay.paid).toBe(500);
+    expect(repay.accounts.creditDebt).toBe(0);
+    expect(repay.accounts.cash).toBe(state.accounts.cash - 500);
+  });
+
+  it('validates 6x8 packing grid boundaries, collisions, rotations, and leftover checkout', () => {
+    expect(SUITCASE_COLS).toBe(8);
+    expect(SUITCASE_ROWS).toBe(6);
+
+    const p1 = placeOrMoveItem([], PACKING_CATALOG, 'laptop', 0, 0, false);
+    expect(p1.placed).toBe(true);
+
+    // Overlapping placement fails
+    const overlap = placeOrMoveItem(p1.placements, PACKING_CATALOG, 'books', 1, 1, false);
+    expect(overlap.placed).toBe(false);
+
+    // Out-of-bounds fails
+    expect(canPlaceItem(p1.placements, PACKING_CATALOG, 'thick_quilt', 6, 4, false)).toBe(false);
+
+    // Auto-pack fills greedily without overlaps
+    const auto = autoPackRemaining(p1.placements, PACKING_ITEMS, PACKING_CATALOG);
+    expect(auto.length).toBeGreaterThanOrEqual(5);
+
+    const summary = calculatePackingSummary(
+      auto,
+      { thick_quilt: 'ship', fan: 'sell' },
+      PACKING_ITEMS,
+      PACKING_CATALOG
+    );
+    expect(summary.cellsUsed).toBeLessThanOrEqual(48);
+  });
+
+  it('limits house viewing probes to 5 and applies defect-backed rent negotiation & separate deposit', () => {
+    const house = HOUSE_LISTINGS.find((h) => h.id === 'hz_yunqi_studio')!;
+    let probed: ('墙壁' | '窗户' | '水龙头' | '电表' | '家具' | '厨房' | '卫生间' | '门锁' | '网络信号' | '楼道')[] = [];
+    const discoveredIds: string[] = [];
+
+    for (const spot of ['墙壁', '电表', '窗户', '厨房', '卫生间', '门锁'] as const) {
+      const res = inspectHouseSpot(house, spot, probed);
+      probed = res.probedSpots;
+      res.newlyDiscovered.forEach((d) => discoveredIds.push(d.id));
+    }
+
+    expect(probed.length).toBe(MAX_INSPECTION_PROBES);
+    expect(discoveredIds).toContain('hz1_seepage');
+    expect(discoveredIds).toContain('hz1_elec');
+
+    const neg = negotiateLeaseOffer({
+      house,
+      selectedDefectIds: discoveredIds,
+      demandRepair: false,
+      careerSkillLevel: 2,
+      landlordAffinity: 20,
+    });
+    expect(neg.accepted).toBe(true);
+    expect(neg.finalRent).toBeLessThan(house.baseRent);
+    expect(neg.finalRent).toBeGreaterThanOrEqual(house.landlordMinRent);
+
+    const state = createInitialGameState(42);
+    const signed = signLeaseContract({
+      house,
+      agreedRent: neg.finalRent,
+      discoveredDefectIds: discoveredIds,
+      repairedDefectIds: [],
+      accounts: state.accounts,
+      ledger: state.ledger,
+      ctx: { day: 1, year: 1, month: 7, dayOfMonth: 1 },
+      existingLease: null,
+    });
+    expect(signed.ok).toBe(true);
+    expect(signed.accounts.housingDeposit).toBe(neg.finalRent * house.depositMonths);
+    expect(signed.accounts.cash).toBe(state.accounts.cash - neg.finalRent * (house.depositMonths + 1));
+  });
+
+  it('evaluates resume, HR interview cards, salary negotiation, and labor arbitration with evidence', () => {
+    const state = createInitialGameState(7);
+    const job = JOB_LISTINGS.find((j) => j.id === 'hz_game_designer')!;
+    const resume = evaluateResumeMatch(job, state.character, state.skills);
+    expect(resume.passedScreening).toBe(true);
+
+    const answers: Record<string, string> = {};
+    for (const q of job.interviewQuestions) {
+      answers[q.id] = q.options[0].id;
+    }
+    const interview = evaluateInterviewPerformance({
+      job,
+      selectedOptionIds: answers,
+      resumeScore: resume.matchScore,
+      skills: state.skills,
+    });
+    expect(interview.passed).toBe(true);
+    expect(interview.offeredSalary).toBeGreaterThanOrEqual(job.salaryRange[0]);
+
+    const neg = negotiateJobOffer({
+      offeredSalary: interview.offeredSalary,
+      maxNegotiableSalary: interview.maxNegotiableSalary,
+      requestedSalary: interview.maxNegotiableSalary,
+    });
+    expect(neg.accepted).toBe(true);
+
+    const activeJob = createActiveJob(job, neg.finalSalary, 1);
+    activeJob.overtimeCount = 6;
+    activeJob.evidenceCollected = ['电子劳动合同', '考勤打卡截图', '加班审批记录'];
+    const arb = resolveLaborDispute(activeJob, '仲裁');
+    expect(arb.success).toBe(true);
+    expect(arb.compensation).toBeGreaterThan(0);
+  });
+
+  it('blocks daytime non-work actions on workdays and settles days reproducibly', () => {
+    const s1 = createInitialGameState(2026);
+    const s2 = createInitialGameState(2026);
+    const job = JOB_LISTINGS[0];
+    s1.job = createActiveJob(job, 9000, 1);
+    s2.job = createActiveJob(job, 9000, 1);
+
+    // Day 1 is Monday (weekdayIndex = 0) -> browse_houses blocked during morning
+    const chk = canScheduleActionInSlot(s1, 'morning', 'browse_houses');
+    expect(chk.allowed).toBe(false);
+
+    // Work in morning & evening cook
+    const stepA = executeSlotAction(s1, 'morning', 'work_focus', CITIES.hangzhou);
+    const stepB = executeSlotAction(stepA.state, 'evening', 'cook_meal', CITIES.hangzhou);
+    const settled1 = settleEndOfDay(stepB.state, CITIES.hangzhou);
+
+    const stepA2 = executeSlotAction(s2, 'morning', 'work_focus', CITIES.hangzhou);
+    const stepB2 = executeSlotAction(stepA2.state, 'evening', 'cook_meal', CITIES.hangzhou);
+    const settled2 = settleEndOfDay(stepB2.state, CITIES.hangzhou);
+
+    expect(settled1.state.day).toBe(2);
+    expect(settled1.state.weather).toBe(settled2.state.weather);
+    expect(settled1.state.accounts.cash).toBe(settled2.state.accounts.cash);
+
+    const w1 = rollCityWeather(999, CITIES.shenzhen, 8);
+    const w2 = rollCityWeather(999, CITIES.shenzhen, 8);
+    expect(w1).toEqual(w2);
+
+    const nextCal = advanceCalendar(1, 12, 31, 6);
+    expect(nextCal).toEqual({ year: 2, month: 1, dayOfMonth: 1, weekdayIndex: 0 });
+  });
+
+  it('does not charge commute fee on weekend rest days and logs savings auto-transfer cleanly', () => {
+    const state = createInitialGameState(777);
+    const job = JOB_LISTINGS.find((j) => j.scheduleType === '双休')!;
+    state.job = createActiveJob(job, 10000, 1);
+    // Put Saturday (weekdayIndex = 5)
+    state.weekdayIndex = 5;
+    state.day = 6;
+    state.dayOfMonth = 6;
+    state.accounts.cash = 100;
+    state.accounts.savings = 500;
+
+    // Test savings fallback transfer ledger entry
+    const spend = applyTransaction(state.accounts, state.ledger, { day: 6, year: 1, month: 7, dayOfMonth: 6 }, {
+      account: 'cash',
+      type: 'expense',
+      category: 'shopping',
+      amount: 250,
+      title: '购买家具',
+    });
+    expect(spend.accounts.cash).toBe(0);
+    expect(spend.accounts.savings).toBe(350);
+    expect(spend.ledger[1].title).toBe('储蓄自动划转补足现金');
+    expect(spend.ledger[1].amount).toBe(150);
+
+    // Test weekend commute exemption
+    state.accounts.cash = 5000;
+    state.lease = {
+      houseId: 'hz_yunqi_studio',
+      houseTitle: '测试房',
+      houseType: '整租一居',
+      district: '云栖路',
+      monthlyRent: 2000,
+      depositPaid: 2000,
+      elecRate: 1.5,
+      waterRate: 5,
+      commuteMinutes: 28,
+      petsAllowed: true,
+      canCook: true,
+      startDay: 1,
+      daysUntilDue: 25,
+      discoveredDefectIds: [],
+      repairedDefectIds: [],
+      landlordId: 'landlady',
+      comfortBonus: 3,
+      furnitureIds: [],
+    };
+    const satSettled = settleEndOfDay(state, CITIES.hangzhou);
+    expect(satSettled.state.ledger.some((e) => e.title === '每日通勤交通费')).toBe(false);
+  });
+
+  it('archives calendar year tax on Jan 1 and settles previous year cleanly on March 1 across 280-day sim', () => {
+    let cur = createInitialGameState(555);
+    const job = JOB_LISTINGS[0];
+    cur.job = createActiveJob(job, 12000, 1);
+    cur.accounts.cash = 20000;
+    cur.lease = {
+      houseId: 'hz_yunqi_studio',
+      houseTitle: '测试房',
+      houseType: '整租一居',
+      district: '云栖路',
+      monthlyRent: 2000,
+      depositPaid: 2000,
+      elecRate: 0.6,
+      waterRate: 4,
+      commuteMinutes: 20,
+      petsAllowed: true,
+      canCook: true,
+      startDay: 1,
+      daysUntilDue: 30,
+      discoveredDefectIds: [],
+      repairedDefectIds: [],
+      landlordId: 'landlady',
+      comfortBonus: 3,
+      furnitureIds: [],
+    };
+
+    let sawJanArchive = false;
+    let sawMarchSettled = false;
+    for (let i = 0; i < 260; i++) {
+      cur.pendingEvent = null;
+      const settled = settleEndOfDay(cur, CITIES.hangzhou);
+      cur = settled.state;
+      if (cur.month === 1 && cur.dayOfMonth === 1 && cur.tax.previousYearArchive) {
+        sawJanArchive = true;
+      }
+      if (cur.month === 3 && cur.tax.settledYears.includes(1)) {
+        sawMarchSettled = true;
+      }
+    }
+
+    expect(cur.year).toBe(2);
+    expect(sawJanArchive).toBe(true);
+    expect(sawMarchSettled).toBe(true);
+    expect(Number.isFinite(cur.accounts.cash)).toBe(true);
+  });
+});

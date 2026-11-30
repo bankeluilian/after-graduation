@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+@theme {
+  --color-milk: #FFF8EE;
+  --color-cream: #FFF1DE;
+  --color-apricot: #FFE4C4;
+  --color-peach: #FF9494;
+  --color-peach-deep: #E97272;
+  --color-caramel: #5A3E2B;
+  --color-caramel-soft: #8A6852;
+  --color-caramel-line: #D4B292;
+  --color-sage: #94D3A2;
+  --color-sage-deep: #5CA96E;
+  --color-lavender: #D5C7FF;
+  --color-butter: #FFE184;
+  --color-sky: #C8E7FF;
+}
+
+@layer base {
+  body {
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", "Nunito", system-ui, sans-serif;
+    background-color: #FFF6E9;
+    background-image: radial-gradient(#E8D3BA 1px, transparent 1px);
+    background-size: 20px 20px;
+    color: #5A3E2B;
+  }
+}
+
+.cream-card {
+  background: #FFFDF9;
+  border: 2px solid #C8A17E;
+  border-radius: 22px;
+  box-shadow: 0 4px 0 #E7CEB5;
+}
+
+.cream-card-soft {
+  background: #FFF5E6;
+  border: 2px solid #DFBF9F;
+  border-radius: 18px;
+  box-shadow: 0 3px 0 #ECD5BC;
+}
+
+.cream-btn {
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
+  border: 2px solid #5A3E2B;
+  border-bottom-width: 4px;
+  border-radius: 9999px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cream-btn:hover:not(:disabled) {
+  filter: brightness(1.03);
+}
+
+.cream-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.cream-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.cream-pill {
+  border: 1.5px solid #D4B292;
+  border-radius: 9999px;
+  background: #FFFDF9;
+}
+
+.num-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes floatSlow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+
+.animate-float-slow {
+  animation: floatSlow 3.2s ease-in-out infinite;
+}
+
+@keyframes popIn {
+  0% { opacity: 0; transform: scale(0.95) translateY(6px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.animate-pop-in {
+  animation: popIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Custom warm scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #FFF5E6;
+}
+::-webkit-scrollbar-thumb {
+  background: #D9B796;
+  border-radius: 9999px;
+}
