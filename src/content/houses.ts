@@ -79,7 +79,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 4,
     landlordMinRent: 1300,
     tags: ['16㎡', '民水民电', '可做饭', '地铁步行6分钟'],
-    sceneImage: './assets/scenes/room_thumb.png',
+    sceneImage: './assets/scenes/house_shared_room.png',
     defects: [
       {
         id: 'hz2_partition',
@@ -124,7 +124,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 2,
     landlordMinRent: 2480,
     tags: ['28㎡', '管家安保', '健身公区', '可养猫'],
-    sceneImage: './assets/scenes/rental_cozy.png',
+    sceneImage: './assets/scenes/house_youth_apt.png',
     defects: [
       {
         id: 'hz3_smell',
@@ -160,7 +160,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 3,
     landlordMinRent: 1050,
     tags: ['14㎡', '低预算首选', '独卫'],
-    sceneImage: './assets/scenes/room_thumb.png',
+    sceneImage: './assets/scenes/house_village_room.png',
     defects: [
       {
         id: 'hz4_light',
@@ -207,7 +207,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 3,
     landlordMinRent: 1480,
     tags: ['18㎡', '地铁3分钟', '美食街楼下', '可养猫'],
-    sceneImage: './assets/scenes/rental_cozy.png',
+    sceneImage: './assets/scenes/house_village_room.png',
     defects: [
       {
         id: 'sz1_elec',
@@ -252,7 +252,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 3,
     landlordMinRent: 2280,
     tags: ['20㎡', '步行上班', '民水民电', '花园小区'],
-    sceneImage: './assets/scenes/rental_cozy.png',
+    sceneImage: './assets/scenes/house_shared_room.png',
     defects: [
       {
         id: 'sz2_faucet',
@@ -288,7 +288,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 2,
     landlordMinRent: 2700,
     tags: ['34㎡', '海风阳台', '整租安静', '可养猫狗'],
-    sceneImage: './assets/scenes/rental_cozy.png',
+    sceneImage: './assets/scenes/house_river_loft.png',
     defects: [
       {
         id: 'sz3_lock',
@@ -326,7 +326,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 3,
     landlordMinRent: 2050,
     tags: ['15㎡', '包冬季集中供暖', '民水民电'],
-    sceneImage: './assets/scenes/room_thumb.png',
+    sceneImage: './assets/scenes/house_shared_room.png',
     defects: [
       {
         id: 'bj1_partition',
@@ -362,7 +362,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 2,
     landlordMinRent: 3350,
     tags: ['26㎡', '近大厂步行圈', '可养猫', '冬暖夏凉'],
-    sceneImage: './assets/scenes/rental_cozy.png',
+    sceneImage: './assets/scenes/house_youth_apt.png',
     defects: [
       {
         id: 'bj2_kitchen',
@@ -398,7 +398,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 3,
     landlordMinRent: 3800,
     tags: ['36㎡', '双地铁', '独立厨房', '老社区烟火气'],
-    sceneImage: './assets/scenes/rental_cozy.png',
+    sceneImage: './assets/scenes/house_old_lane.png',
     defects: [
       {
         id: 'bj3_pipes',
@@ -436,7 +436,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 3,
     landlordMinRent: 2400,
     tags: ['20㎡', '梧桐树街道', '民水民电', '可养猫'],
-    sceneImage: './assets/scenes/rental_cozy.png',
+    sceneImage: './assets/scenes/house_old_lane.png',
     defects: [
       {
         id: 'sh1_seepage',
@@ -472,7 +472,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 3,
     landlordMinRent: 2050,
     tags: ['17㎡', '南向大飘窗', '电梯房', '室友作息规律'],
-    sceneImage: './assets/scenes/room_thumb.png',
+    sceneImage: './assets/scenes/house_shared_room.png',
     defects: [
       {
         id: 'sh2_signal',
@@ -508,7 +508,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 2,
     landlordMinRent: 3650,
     tags: ['33㎡', '绝佳采光', '整租自由', '楼下咖啡街'],
-    sceneImage: './assets/scenes/rental_cozy.png',
+    sceneImage: './assets/scenes/house_river_loft.png',
     defects: [
       {
         id: 'sh3_furniture',
@@ -582,7 +582,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 3,
     landlordMinRent: 1780,
     tags: ['32㎡', '近软件园', '有快递驿站', '宠物友好'],
-    sceneImage: './assets/scenes/rental_cozy.png',
+    sceneImage: './assets/scenes/house_youth_apt.png',
     defects: [
       {
         id: 'cd2_noise',
@@ -618,7 +618,7 @@ export const HOUSE_LISTINGS: HouseListing[] = [
     landlordPatience: 4,
     landlordMinRent: 960,
     tags: ['16㎡', '极致性价比', '室友超爱做饭', '民水民电'],
-    sceneImage: './assets/scenes/room_thumb.png',
+    sceneImage: './assets/scenes/house_shared_room.png',
     defects: [
       {
         id: 'cd3_lock',

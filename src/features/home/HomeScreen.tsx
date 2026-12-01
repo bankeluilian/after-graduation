@@ -1,8 +1,10 @@
 import React from 'react';
 import { CITIES } from '../../content/cities';
+import { HOUSE_LISTINGS } from '../../content/houses';
 import { FURNITURE_CATALOG } from '../../content/items';
 import { MONTH_THEMES } from '../../engine/clock';
 import { summarizeMonthLedger } from '../../engine/economy';
+import { getRoomComfortTier } from '../../engine/housing';
 import { ProtagonistAvatar, StatBar } from '../../components/CreamUi';
 import { useGameStore } from '../../store/gameStore';
 
@@ -12,6 +14,13 @@ export const HomeScreen: React.FC = () => {
   const monthSummary = summarizeMonthLedger(game.ledger, game.year, game.month);
   const budgetLeft = Math.round(game.monthlyBudget - monthSummary.totalExpense);
   const theme = MONTH_THEMES[game.month];
+  const leasedHouse = game.lease
+    ? HOUSE_LISTINGS.find((h) => h.id === game.lease!.houseId)
+    : undefined;
+  const roomBackdrop =
+    leasedHouse?.sceneImage ??
+    (game.lease ? './assets/scenes/rental_cozy.png' : './assets/scenes/room_thumb.png');
+  const comfortTier = game.lease ? getRoomComfortTier(game.lease.comfortBonus) : null;
 
   const furnitureBadges = (game.lease?.furnitureIds ?? [])
     .map((id) => FURNITURE_CATALOG.find((f) => f.id === id))
@@ -23,7 +32,7 @@ export const HomeScreen: React.FC = () => {
       <div className="cream-card p-3.5 sm:p-4">
         <div className="relative rounded-2xl overflow-hidden border-2 border-[#C8A17E] bg-[#FFF2DF]">
           <img
-            src={game.lease ? './assets/scenes/rental_cozy.png' : './assets/scenes/room_thumb.png'}
+            src={roomBackdrop}
             alt="当前住所"
             className="w-full h-56 sm:h-72 object-cover"
           />
@@ -50,9 +59,20 @@ export const HomeScreen: React.FC = () => {
 
           {/* Top-right room status badge */}
           <div className="absolute right-2.5 top-2.5 flex flex-col items-end gap-1.5">
-            <span className="px-3 py-1 rounded-full bg-[#FFFDF9]/92 border-[1.5px] border-[#8A6852] text-xs font-extrabold text-[#5A3E2B]">
+            <button
+              onClick={() => setActiveScreen('housing')}
+              className="px-3 py-1 rounded-full bg-[#FFFDF9]/92 border-[1.5px] border-[#8A6852] text-xs font-extrabold text-[#5A3E2B] hover:scale-105 transition-transform cursor-pointer"
+            >
               {game.lease ? `🏠 ${game.lease.houseTitle}` : '🛏️ 过渡青年旅舍'}
-            </span>
+            </button>
+            {comfortTier && game.lease && (
+              <span
+                style={{ backgroundColor: comfortTier.badgeBg }}
+                className="px-2.5 py-0.5 rounded-full border border-[#8A6852] text-[11px] font-extrabold text-[#5A3E2B]"
+              >
+                {comfortTier.emoji} {comfortTier.label} · 舒适+{game.lease.comfortBonus}
+              </span>
+            )}
             {theme && (
               <span className="px-2.5 py-0.5 rounded-full bg-[#FFE184]/95 border border-[#8A6852] text-[11px] font-bold text-[#5A3E2B]">
                 ✨ {theme.title}

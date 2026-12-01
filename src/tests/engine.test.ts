@@ -19,7 +19,15 @@ import {
   SUITCASE_COLS,
   SUITCASE_ROWS,
 } from '../engine/packing';
-import { inspectHouseSpot, MAX_INSPECTION_PROBES, negotiateLeaseOffer, signLeaseContract } from '../engine/housing';
+import {
+  getDefectRepairQuote,
+  getRoomComfortTier,
+  inspectHouseSpot,
+  MAX_INSPECTION_PROBES,
+  negotiateLeaseOffer,
+  repairLeasedDefect,
+  signLeaseContract,
+} from '../engine/housing';
 import { evaluateInterviewPerformance, evaluateResumeMatch, negotiateJobOffer, resolveLaborDispute, createActiveJob } from '../engine/employment';
 import { canScheduleActionInSlot, executeSlotAction } from '../engine/actions';
 import { resolvePlanForDay, runBatchDays, settleEndOfDay } from '../engine/settlement';
@@ -390,5 +398,66 @@ describe('After Graduation Deterministic Simulation Engine', () => {
     } else {
       expect(batch7.summary.daysSimulated).toBe(7);
     }
+  });
+
+  it('uses distinct relative room scenes across listings and supports DIY defect repairs with skill discount', () => {
+    const scenes = new Set(HOUSE_LISTINGS.map((h) => h.sceneImage));
+    expect(scenes.has('./assets/scenes/house_village_room.png')).toBe(true);
+    expect(scenes.has('./assets/scenes/house_shared_room.png')).toBe(true);
+    expect(scenes.has('./assets/scenes/house_youth_apt.png')).toBe(true);
+    expect(scenes.has('./assets/scenes/house_old_lane.png')).toBe(true);
+    expect(scenes.has('./assets/scenes/house_river_loft.png')).toBe(true);
+    for (const h of HOUSE_LISTINGS) {
+      expect(h.sceneImage.startsWith('./assets/scenes/')).toBe(true);
+    }
+
+    const house = HOUSE_LISTINGS.find((h) => h.id === 'hz_yunqi_studio')!;
+    const state = createInitialGameState(2027);
+    const signed = signLeaseContract({
+      house,
+      agreedRent: 2000,
+      discoveredDefectIds: [],
+      repairedDefectIds: [],
+      accounts: state.accounts,
+      ledger: state.ledger,
+      ctx: { day: 1, year: 1, month: 7, dayOfMonth: 1 },
+      existingLease: null,
+    });
+    expect(signed.ok).toBe(true);
+
+    const elecDefect = house.defects.find((d) => d.spot === '电表')!;
+    const windowDefect = house.defects.find((d) => d.spot === '窗户')!;
+    expect(getDefectRepairQuote(elecDefect, 3).repairable).toBe(false);
+
+    const quoteLv1 = getDefectRepairQuote(windowDefect, 1);
+    const quoteLv2 = getDefectRepairQuote(windowDefect, 2);
+    expect(quoteLv2.diyDiscounted).toBe(true);
+    expect(quoteLv2.cost).toBeLessThan(quoteLv1.cost);
+
+    const repaired = repairLeasedDefect({
+      lease: signed.lease!,
+      defect: windowDefect,
+      repairSkillLevel: 2,
+      accounts: signed.accounts,
+      ledger: signed.ledger,
+      ctx: { day: 2, year: 1, month: 7, dayOfMonth: 2 },
+    });
+    expect(repaired.ok).toBe(true);
+    expect(repaired.lease.repairedDefectIds).toContain(windowDefect.id);
+    expect(repaired.lease.comfortBonus).toBe(signed.lease!.comfortBonus + quoteLv2.comfortGain);
+    expect(repaired.accounts.cash).toBe(signed.accounts.cash - quoteLv2.cost);
+
+    const dup = repairLeasedDefect({
+      lease: repaired.lease,
+      defect: windowDefect,
+      repairSkillLevel: 2,
+      accounts: repaired.accounts,
+      ledger: repaired.ledger,
+      ctx: { day: 2, year: 1, month: 7, dayOfMonth: 2 },
+    });
+    expect(dup.ok).toBe(false);
+
+    expect(getRoomComfortTier(4).label).toBe('简陋落脚');
+    expect(getRoomComfortTier(16).label).toBe('梦中情房');
   });
 });

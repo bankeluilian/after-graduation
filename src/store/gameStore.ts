@@ -31,7 +31,7 @@ import {
   transferBetweenCashAndSavings,
 } from '../engine/economy';
 import { calculatePackingSummary } from '../engine/packing';
-import { signLeaseContract } from '../engine/housing';
+import { repairLeasedDefect, signLeaseContract } from '../engine/housing';
 import { createActiveJob, negotiateJobOffer, resolveLaborDispute } from '../engine/employment';
 import { addSkillXp, applyStatsDelta, canScheduleActionInSlot, executeSlotAction } from '../engine/actions';
 import { resolvePlanForDay, runBatchDays, settleEndOfDay } from '../engine/settlement';
@@ -249,6 +249,7 @@ interface GameStore {
     repairedDefectIds: string[]
   ) => { ok: boolean; reason?: string };
   buyFurniture: (furnitureId: string) => { ok: boolean; reason?: string };
+  repairLeaseDefect: (defectId: string) => { ok: boolean; reason?: string };
 
   // Jobs & Labor Rights
   acceptInterviewOffer: (job: JobListing, salary: number) => void;
@@ -855,6 +856,51 @@ export const useGameStore = create<GameStore>((set, get) => ({
     };
     persist(next);
     set({ game: next, toast: `已布置「${item.name}」，出租屋更温馨啦（舒适度 +${item.comfortBonus}）！` });
+    return { ok: true };
+  },
+
+  repairLeaseDefect: (defectId) => {
+    const s = get();
+    if (!s.game.lease) {
+      return { ok: false, reason: '还没有签约租房，先挑选一套小窝入住吧～' };
+    }
+    const leasedHouse = HOUSE_LISTINGS.find((h) => h.id === s.game.lease!.houseId);
+    const defect = leasedHouse?.defects.find((d) => d.id === defectId);
+    if (!defect) {
+      return { ok: false, reason: '未找到该房屋隐患记录。' };
+    }
+    const ctx = {
+      day: s.game.day,
+      year: s.game.year,
+      month: s.game.month,
+      dayOfMonth: s.game.dayOfMonth,
+    };
+    const res = repairLeasedDefect({
+      lease: s.game.lease,
+      defect,
+      repairSkillLevel: s.game.skills.repair.level,
+      accounts: s.game.accounts,
+      ledger: s.game.ledger,
+      ctx,
+    });
+    if (!res.ok) {
+      return { ok: false, reason: res.reason };
+    }
+    const xpRes = addSkillXp(s.game.skills, 'repair', res.skillXpGain);
+    const next: GameState = {
+      ...s.game,
+      accounts: res.accounts,
+      ledger: res.ledger,
+      lease: res.lease,
+      skills: xpRes.skills,
+      stats: applyStatsDelta(s.game.stats, { mood: +8, stress: -5 }),
+    };
+    persist(next);
+    const lvTip = xpRes.leveledUpTo ? `（家居维修升至 Lv.${xpRes.leveledUpTo}！）` : '';
+    set({
+      game: next,
+      toast: `${res.diyDiscounted ? '🛠️ DIY 改造完成' : '🔧 修缮完成'}「${defect.label}」，舒适度 +${res.comfortGain}${lvTip}`,
+    });
     return { ok: true };
   },
 

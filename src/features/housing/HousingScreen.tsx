@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { HouseDefect, HouseListing } from '../../engine/types';
-import { getHousesByCity } from '../../content/houses';
+import { getHousesByCity, HOUSE_LISTINGS } from '../../content/houses';
 import { CITIES } from '../../content/cities';
 import { FURNITURE_CATALOG } from '../../content/items';
 import {
+  getDefectRepairQuote,
+  getRoomComfortTier,
   inspectHouseSpot,
   INSPECTION_SPOTS,
   MAX_INSPECTION_PROBES,
@@ -12,8 +14,19 @@ import {
 } from '../../engine/housing';
 import { useGameStore } from '../../store/gameStore';
 
+const SCENE_HOTSPOTS: {
+  spot: HouseDefect['spot'];
+  label: string;
+  positionClass: string;
+}[] = [
+  { spot: '墙壁', label: '墙面', positionClass: 'left-3 top-3' },
+  { spot: '窗户', label: '采光/窗', positionClass: 'left-[45%] top-[24%]' },
+  { spot: '家具', label: '家具', positionClass: 'left-[22%] bottom-3' },
+  { spot: '门锁', label: '门锁', positionClass: 'right-3 bottom-3' },
+];
+
 export const HousingScreen: React.FC = () => {
-  const { game, signLease, buyFurniture, setToast } = useGameStore();
+  const { game, signLease, buyFurniture, repairLeaseDefect, setToast } = useGameStore();
   const [tab, setTab] = useState<'rent' | 'decor'>('rent');
   const houses = useMemo(() => getHousesByCity(game.cityId), [game.cityId]);
   const [selectedHouseId, setSelectedHouseId] = useState<string>(houses[0].id);
@@ -120,18 +133,25 @@ export const HousingScreen: React.FC = () => {
                   <button
                     key={h.id}
                     onClick={() => selectHouseToView(h)}
-                    className={`px-3 py-2 rounded-2xl border-2 text-left shrink-0 transition cursor-pointer ${
+                    className={`px-2.5 py-2 rounded-2xl border-2 text-left shrink-0 transition cursor-pointer flex items-center gap-2 ${
                       isSel
                         ? 'bg-[#FFE184] border-[#5A3E2B]'
                         : 'bg-[#FFFDF9] border-[#DFBF9F] hover:border-[#C8A17E]'
                     }`}
                   >
-                    <div className="text-xs font-black text-[#5A3E2B]">
-                      {isCurrentLease ? '🏠 ' : ''}
-                      {h.district} · {h.houseType}
-                    </div>
-                    <div className="text-[11px] font-bold text-[#E97272] num-tabular">
-                      ¥{h.baseRent}/月 · 通勤{h.commuteMinutes}分
+                    <img
+                      src={h.sceneImage}
+                      alt={h.title}
+                      className="w-11 h-9 rounded-lg object-cover border border-[#C8A17E] shrink-0"
+                    />
+                    <div>
+                      <div className="text-xs font-black text-[#5A3E2B]">
+                        {isCurrentLease ? '🏠 ' : ''}
+                        {h.district} · {h.houseType}
+                      </div>
+                      <div className="text-[11px] font-bold text-[#E97272] num-tabular">
+                        ¥{h.baseRent}/月 · 通勤{h.commuteMinutes}分
+                      </div>
                     </div>
                   </button>
                 );
@@ -144,19 +164,65 @@ export const HousingScreen: React.FC = () => {
                 <img
                   src={selectedHouse.sceneImage}
                   alt={selectedHouse.title}
-                  className="w-full h-44 sm:h-52 object-cover"
+                  className="w-full h-52 sm:h-64 object-cover"
                 />
                 <span className="absolute top-2.5 right-2.5 px-3 py-1 rounded-full bg-[#FFE184]/95 border border-[#5A3E2B] text-xs font-black text-[#5A3E2B]">
                   {selectedHouse.houseType} · 押{selectedHouse.depositMonths}付1
                 </span>
+
+                {/* Clickable Room Inspection Hotspots */}
+                {SCENE_HOTSPOTS.map((hs) => {
+                  const probed = probedSpots.includes(hs.spot);
+                  const hasHit = probed && discoveredDefects.some((d) => d.spot === hs.spot);
+                  const disabled = probed || probedSpots.length >= MAX_INSPECTION_PROBES;
+                  return (
+                    <button
+                      key={`${selectedHouse.id}-hotspot-${hs.spot}`}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => handleProbe(hs.spot)}
+                      title={`点击检查房内「${hs.spot}」`}
+                      className={`absolute ${hs.positionClass} px-2.5 py-1 rounded-full border-[1.5px] text-[11px] font-black shadow-xs transition ${
+                        hasHit
+                          ? 'bg-[#FFD6D6]/95 border-[#C94B4B] text-[#7A2020]'
+                          : probed
+                          ? 'bg-[#E5F6E8]/95 border-[#4D9B5F] text-[#26412B]'
+                          : disabled
+                          ? 'bg-[#F2EAE0]/85 border-[#C8A17E] text-[#8A6852]'
+                          : 'bg-[#FFFDF9]/92 border-[#5A3E2B] text-[#5A3E2B] hover:bg-[#FFE184] hover:scale-105 cursor-pointer'
+                      }`}
+                    >
+                      {hasHit ? '⚠️' : probed ? '✓' : '🔍'} {hs.label}
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
-                  <div className="text-xl font-black text-[#E97272] num-tabular">
-                    ¥{selectedHouse.baseRent.toLocaleString()}/月
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <div className="text-xl font-black text-[#E97272] num-tabular">
+                      ¥{selectedHouse.baseRent.toLocaleString()}/月
+                    </div>
+                    {(() => {
+                      const baseComfort = Math.round(
+                        (selectedHouse.lightScore +
+                          selectedHouse.soundScore +
+                          selectedHouse.hygieneScore) /
+                          30
+                      );
+                      const tier = getRoomComfortTier(baseComfort);
+                      return (
+                        <span
+                          style={{ backgroundColor: tier.badgeBg }}
+                          className="px-2.5 py-0.5 rounded-full border border-[#8A6852] text-[11px] font-extrabold text-[#5A3E2B]"
+                        >
+                          {tier.emoji} 基础质感：{tier.label}
+                        </span>
+                      );
+                    })()}
                   </div>
-                  <div className="text-sm font-black text-[#5A3E2B]">
+                  <div className="text-sm font-black text-[#5A3E2B] mt-0.5">
                     {city.name} · {selectedHouse.title}
                   </div>
                   <div className="text-xs text-[#7A5943] mt-0.5">
@@ -174,6 +240,42 @@ export const HousingScreen: React.FC = () => {
                     </span>
                   ))}
                 </div>
+              </div>
+
+              {/* 3-Bar Room Quality Scores */}
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { label: '☀️ 采光', score: selectedHouse.lightScore },
+                  { label: '🔇 隔音', score: selectedHouse.soundScore },
+                  { label: '🧼 卫生', score: selectedHouse.hygieneScore },
+                ].map((metric) => {
+                  const barColor =
+                    metric.score >= 85
+                      ? '#82C692'
+                      : metric.score >= 68
+                      ? '#F3C451'
+                      : '#E97272';
+                  return (
+                    <div
+                      key={metric.label}
+                      className="bg-[#FFFDF9] rounded-xl border border-[#EAD3BA] px-2.5 py-2"
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-extrabold text-[#5A3E2B]">
+                        <span>{metric.label}</span>
+                        <span className="num-tabular">{metric.score}</span>
+                      </div>
+                      <div className="h-2 rounded-full bg-[#EFE3D5] overflow-hidden mt-1">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${Math.min(100, metric.score)}%`,
+                            backgroundColor: barColor,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
               {/* 5-Probe Inspection Mini-Game */}
@@ -333,17 +435,106 @@ export const HousingScreen: React.FC = () => {
           </div>
         ) : (
           /* Furniture & Decoration Tab */
-          <div className="space-y-3">
+          <div className="space-y-4">
             {game.lease ? (
-              <div className="p-3 rounded-2xl bg-[#E5F6E8] border border-[#82C692] text-xs font-bold text-[#2F5938] flex items-center justify-between">
-                <span>
-                  🏠 当前小窝：{game.lease.houseTitle}（舒适度加成 +{game.lease.comfortBonus}）
-                </span>
-                <span>购置家具会提升睡眠恢复与每天心情！</span>
-              </div>
+              (() => {
+                const leasedHouse = HOUSE_LISTINGS.find((h) => h.id === game.lease!.houseId);
+                const tier = getRoomComfortTier(game.lease!.comfortBonus);
+                const houseDefects = leasedHouse?.defects ?? [];
+                return (
+                  <>
+                    <div className="cream-card-soft p-3.5 flex flex-col sm:flex-row sm:items-center gap-3">
+                      <img
+                        src={leasedHouse?.sceneImage ?? './assets/scenes/rental_cozy.png'}
+                        alt={game.lease.houseTitle}
+                        className="w-full sm:w-36 h-28 sm:h-24 rounded-xl object-cover border-2 border-[#C8A17E] shrink-0"
+                      />
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-black text-[#5A3E2B]">
+                            🏠 {game.lease.houseTitle}
+                          </span>
+                          <span
+                            style={{ backgroundColor: tier.badgeBg }}
+                            className="px-2.5 py-0.5 rounded-full border border-[#8A6852] text-[11px] font-black text-[#5A3E2B]"
+                          >
+                            {tier.emoji} {tier.label} · 舒适 +{game.lease.comfortBonus}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#7A5943]">
+                          添置软装家具或亲手整修房内小毛病，都能提升小窝温馨度与每晚睡眠恢复～（当前家居维修{' '}
+                          <span className="font-black text-[#5A3E2B]">Lv.{game.skills.repair.level}</span>）
+                        </p>
+                      </div>
+                    </div>
+
+                    {houseDefects.length > 0 && (
+                      <div className="bg-[#FFFDF9] rounded-2xl border-2 border-[#DFBF9F] p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between flex-wrap gap-1">
+                          <span className="text-xs font-black text-[#5A3E2B]">
+                            🛠️ 房屋隐患修缮 & DIY 改造
+                          </span>
+                          <span className="text-[11px] font-bold text-[#8A6852]">
+                            家居维修 Lv.2+ 可半价自购材料动手解决
+                          </span>
+                        </div>
+                        <div className="space-y-2">
+                          {houseDefects.map((def) => {
+                            const isRepaired = game.lease!.repairedDefectIds.includes(def.id);
+                            const wasDiscovered = game.lease!.discoveredDefectIds.includes(def.id);
+                            const quote = getDefectRepairQuote(def, game.skills.repair.level);
+                            return (
+                              <div
+                                key={def.id}
+                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2.5 rounded-xl bg-[#FFF8EE] border border-[#EAD3BA]"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="px-1.5 py-0.5 rounded bg-[#FFEED8] border border-[#DFBF9F] text-[10px] font-black text-[#5A3E2B]">
+                                      {def.spot}
+                                    </span>
+                                    <span className="text-xs font-extrabold text-[#5A3E2B]">
+                                      {def.label}
+                                    </span>
+                                    <span className="text-[10px] font-bold text-[#8A6852]">
+                                      · {wasDiscovered ? '看房已查出' : '入住后察觉'}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-[#7A5943] mt-0.5">
+                                    {isRepaired ? '已整修完善，不再拖累睡眠与日常舒适度。' : quote.hint}
+                                  </div>
+                                </div>
+                                {isRepaired ? (
+                                  <span className="px-3 py-1 rounded-full bg-[#94D3A2] border border-[#5A3E2B] text-xs font-black text-[#26412B] shrink-0 self-start sm:self-center">
+                                    ✓ 已改造
+                                  </span>
+                                ) : quote.repairable ? (
+                                  <button
+                                    onClick={() => {
+                                      const res = repairLeaseDefect(def.id);
+                                      if (!res.ok && res.reason) setToast(res.reason);
+                                    }}
+                                    className="cream-btn px-3 py-1.5 bg-[#FFE184] text-[#5A3E2B] text-xs font-black shrink-0 self-start sm:self-center num-tabular"
+                                  >
+                                    {quote.actionLabel}
+                                  </button>
+                                ) : (
+                                  <span className="px-2.5 py-1 rounded-full bg-[#F2EAE0] border border-[#C8A17E] text-[11px] font-bold text-[#8A6852] shrink-0 self-start sm:self-center">
+                                    {quote.actionLabel}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()
             ) : (
               <div className="p-3 rounded-2xl bg-[#FFF3DC] border border-[#DFBF9F] text-xs font-bold text-[#7A5943]">
-                💡 先签下租房合约，就能把喜欢的台灯、地毯和绿植搬进房间啦！
+                💡 先签下租房合约，就能把喜欢的台灯、地毯和绿植搬进房间，还能亲手改造小窝瑕疵啦！
               </div>
             )}
 

@@ -255,3 +255,160 @@ export function signLeaseContract(params: {
     ledger: nextLedger,
   };
 }
+
+export interface RoomComfortTier {
+  label: string;
+  emoji: string;
+  badgeBg: string;
+}
+
+export function getRoomComfortTier(comfortBonus: number): RoomComfortTier {
+  if (comfortBonus >= 16) {
+    return { emoji: '✨', label: '梦中情房', badgeBg: '#FFE184' };
+  }
+  if (comfortBonus >= 11) {
+    return { emoji: '🧁', label: '奶油暖居', badgeBg: '#FFEED8' };
+  }
+  if (comfortBonus >= 7) {
+    return { emoji: '🪴', label: '整洁小窝', badgeBg: '#E5F6E8' };
+  }
+  return { emoji: '📦', label: '简陋落脚', badgeBg: '#F4EAE0' };
+}
+
+export interface DefectRepairQuote {
+  repairable: boolean;
+  cost: number;
+  diyDiscounted: boolean;
+  comfortGain: number;
+  skillXpGain: number;
+  actionLabel: string;
+  hint: string;
+}
+
+export function getDefectRepairQuote(
+  defect: HouseDefect,
+  repairSkillLevel: number
+): DefectRepairQuote {
+  if (defect.spot === '电表') {
+    return {
+      repairable: false,
+      cost: 0,
+      diyDiscounted: false,
+      comfortGain: 0,
+      skillXpGain: 0,
+      actionLabel: '物业规则不可改',
+      hint: '属于楼栋商业/分表计价规则，无法私自改装电表，仅可通过搬换民水民电房源解决。',
+    };
+  }
+
+  const baseCost = defect.severity === 'major' ? 280 : defect.severity === 'medium' ? 180 : 110;
+  const diyDiscounted = repairSkillLevel >= 2;
+  const cost = diyDiscounted ? Math.round(baseCost * 0.45) : baseCost;
+  const comfortGain = defect.severity === 'minor' ? 2 : 3;
+  const skillXpGain = diyDiscounted ? 18 : 8;
+
+  return {
+    repairable: true,
+    cost,
+    diyDiscounted,
+    comfortGain,
+    skillXpGain,
+    actionLabel: diyDiscounted ? `🛠️ DIY 改造 ¥${cost}` : `🔧 请师傅修理 ¥${cost}`,
+    hint: diyDiscounted
+      ? `家居维修 Lv.${repairSkillLevel} 生效，自购五金材料省 55%！`
+      : '请附近师傅上门处理（家居维修升至 Lv.2 可半价 DIY 自修）',
+  };
+}
+
+export function repairLeasedDefect(params: {
+  lease: ActiveLease;
+  defect: HouseDefect;
+  repairSkillLevel: number;
+  accounts: AccountsState;
+  ledger: LedgerEntry[];
+  ctx: LedgerContext;
+}): {
+  ok: boolean;
+  reason?: string;
+  lease: ActiveLease;
+  accounts: AccountsState;
+  ledger: LedgerEntry[];
+  comfortGain: number;
+  skillXpGain: number;
+  diyDiscounted: boolean;
+  cost: number;
+} {
+  const { lease, defect, repairSkillLevel, accounts, ledger, ctx } = params;
+
+  if (lease.repairedDefectIds.includes(defect.id)) {
+    return {
+      ok: false,
+      reason: '这处居住隐患已经修缮好啦！',
+      lease,
+      accounts,
+      ledger,
+      comfortGain: 0,
+      skillXpGain: 0,
+      diyDiscounted: false,
+      cost: 0,
+    };
+  }
+
+  const quote = getDefectRepairQuote(defect, repairSkillLevel);
+  if (!quote.repairable) {
+    return {
+      ok: false,
+      reason: quote.hint,
+      lease,
+      accounts,
+      ledger,
+      comfortGain: 0,
+      skillXpGain: 0,
+      diyDiscounted: false,
+      cost: 0,
+    };
+  }
+
+  if (accounts.cash + accounts.savings < quote.cost) {
+    return {
+      ok: false,
+      reason: `资金不足：改善「${defect.label}」需要 ¥${quote.cost}。`,
+      lease,
+      accounts,
+      ledger,
+      comfortGain: 0,
+      skillXpGain: 0,
+      diyDiscounted: quote.diyDiscounted,
+      cost: quote.cost,
+    };
+  }
+
+  const tx = applyTransaction(accounts, ledger, ctx, {
+    account: 'cash',
+    type: 'expense',
+    category: 'repair',
+    amount: quote.cost,
+    title: `${quote.diyDiscounted ? 'DIY改造' : '房屋修缮'}：${defect.label}`,
+    note: `小窝舒适度 +${quote.comfortGain}`,
+  });
+
+  const nextLease: ActiveLease = {
+    ...lease,
+    discoveredDefectIds: lease.discoveredDefectIds.includes(defect.id)
+      ? lease.discoveredDefectIds
+      : [...lease.discoveredDefectIds, defect.id],
+    repairedDefectIds: [...lease.repairedDefectIds, defect.id],
+    comfortBonus: lease.comfortBonus + quote.comfortGain,
+  };
+
+  return {
+    ok: true,
+    lease: nextLease,
+    accounts: tx.accounts,
+    ledger: tx.ledger,
+    comfortGain: quote.comfortGain,
+    skillXpGain: quote.skillXpGain,
+    diyDiscounted: quote.diyDiscounted,
+    cost: quote.cost,
+  };
+}
