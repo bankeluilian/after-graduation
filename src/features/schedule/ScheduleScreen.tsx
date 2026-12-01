@@ -7,9 +7,20 @@ import { useGameStore } from '../../store/gameStore';
 const SLOTS: TimeSlot[] = ['morning', 'afternoon', 'evening', 'lateNight'];
 
 export const ScheduleScreen: React.FC = () => {
-  const { game, setSlotAction, executeSingleSlot, executeFullDayAndAdvance } = useGameStore();
+  const {
+    game,
+    setSlotAction,
+    executeSingleSlot,
+    executeFullDayAndAdvance,
+    copyYesterdayPlan,
+    saveCurrentAsTemplate,
+    applyRoutinePreset,
+    toggleAutoApplyTemplate,
+    advanceMultipleDays,
+  } = useGameStore();
   const [pickingSlot, setPickingSlot] = useState<TimeSlot | null>('evening');
   const [filterCat, setFilterCat] = useState<string>('全部');
+  const [showTemplates, setShowTemplates] = useState<boolean>(false);
 
   // Build 7-day strip starting from today
   const sevenDays = Array.from({ length: 7 }).map((_, i) => {
@@ -48,7 +59,7 @@ export const ScheduleScreen: React.FC = () => {
         </div>
 
         {/* 7-day date strip */}
-        <div className="grid grid-cols-7 gap-1.5 mb-4 bg-[#FFF6E9] p-2 rounded-2xl border border-[#E5CCB2]">
+        <div className="grid grid-cols-7 gap-1.5 mb-3 bg-[#FFF6E9] p-2 rounded-2xl border border-[#E5CCB2]">
           {sevenDays.map((day) => {
             const isToday = day.index === 0;
             return (
@@ -67,6 +78,76 @@ export const ScheduleScreen: React.FC = () => {
               </div>
             );
           })}
+        </div>
+
+        {/* Quick Copy Yesterday + Routine Templates Toolbar */}
+        <div className="mb-3.5 p-3 rounded-2xl bg-[#FFF8EE] border border-[#E5CCB2] space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                onClick={copyYesterdayPlan}
+                className="px-3 py-1 rounded-full bg-[#FFE184] border-2 border-[#5A3E2B] text-xs font-black text-[#5A3E2B] cursor-pointer hover:brightness-105"
+              >
+                📋 复制昨日安排
+              </button>
+              <button
+                onClick={() => saveCurrentAsTemplate(onWorkday ? 'workday' : 'restday')}
+                className="px-3 py-1 rounded-full bg-[#FFFDF9] border border-[#C8A17E] text-xs font-extrabold text-[#5A3E2B] cursor-pointer hover:bg-[#FFEED8]"
+              >
+                💾 设为{onWorkday ? '工作日' : '休息日'}模板
+              </button>
+              <button
+                onClick={() => setShowTemplates((v) => !v)}
+                className="px-2.5 py-1 rounded-full bg-[#FFFDF9] border border-[#DFBF9F] text-xs font-bold text-[#8A6852] cursor-pointer"
+              >
+                {showTemplates ? '收起预设 ▲' : '作息预设 ▼'}
+              </button>
+            </div>
+
+            <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#5A3E2B] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={game.autoApplyTemplate}
+                onChange={(e) => toggleAutoApplyTemplate(e.target.checked)}
+                className="accent-[#94D3A2] w-4 h-4"
+              />
+              <span>跨天自动沿用模板</span>
+            </label>
+          </div>
+
+          {showTemplates && (
+            <div className="pt-2 border-t border-[#EAD3BA] space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: 'balanced' as const, label: '🌱 养生攒钱流（做饭+早睡）' },
+                  { id: 'hustler' as const, label: '💼 职场冲刺流（揽活+学习）' },
+                  { id: 'sidehustle' as const, label: '🎬 副业创收流（自媒体+跑腿）' },
+                ].map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => applyRoutinePreset(p.id)}
+                    className="px-2.5 py-1 rounded-full bg-[#EAF8ED] border border-[#82C692] text-[11px] font-black text-[#2F5938] cursor-pointer hover:brightness-95"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <div className="text-[11px] text-[#7A5943] grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <div>
+                  <strong>工作日模板：</strong>
+                  {SLOTS.map((s) =>
+                    game.workdayTemplate[s] ? ACTION_CATALOG[game.workdayTemplate[s]!].title : '空'
+                  ).join(' → ')}
+                </div>
+                <div>
+                  <strong>休息日模板：</strong>
+                  {SLOTS.map((s) =>
+                    game.restdayTemplate[s] ? ACTION_CATALOG[game.restdayTemplate[s]!].title : '空'
+                  ).join(' → ')}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 4 Time Slots */}
@@ -149,13 +230,34 @@ export const ScheduleScreen: React.FC = () => {
           })}
         </div>
 
-        {/* Big Primary CTA */}
-        <button
-          onClick={() => executeFullDayAndAdvance()}
-          className="cream-btn w-full mt-4 py-3.5 bg-[#FF9494] text-[#4C241E] text-base font-black flex items-center justify-center gap-2"
-        >
-          <span>▶ 开始执行今日日程并进入明天</span>
-        </button>
+        {/* Primary 1-day CTA + Weekly / Monthly Batch Advance */}
+        <div className="mt-4 space-y-2.5">
+          <button
+            onClick={() => executeFullDayAndAdvance()}
+            className="cream-btn w-full py-3.5 bg-[#FF9494] text-[#4C241E] text-base font-black flex items-center justify-center gap-2"
+          >
+            <span>▶ 开始执行今日日程并进入明天 (+1天)</span>
+          </button>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              onClick={() => advanceMultipleDays(7)}
+              className="cream-btn py-2.5 px-3 bg-[#FFE184] text-[#5A3E2B] text-xs sm:text-sm font-black flex items-center justify-center gap-1.5"
+            >
+              <span>⏩ 按模板连过本周 (+7天)</span>
+            </button>
+            <button
+              onClick={() => advanceMultipleDays(30)}
+              className="cream-btn py-2.5 px-3 bg-[#94D3A2] text-[#28422E] text-xs sm:text-sm font-black flex items-center justify-center gap-1.5"
+            >
+              <span>🗓️ 按模板快进一月 (+30天)</span>
+            </button>
+          </div>
+
+          <p className="text-[11px] text-center text-[#8A6852]">
+            连过周/月会按「工作日 / 休息日」模板自动推进，遇突发事件、低健康或资金告急会自动停下等待决策
+          </p>
+        </div>
       </div>
 
       {/* Action Picker Drawer */}

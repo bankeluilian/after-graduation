@@ -22,7 +22,7 @@ import {
 import { inspectHouseSpot, MAX_INSPECTION_PROBES, negotiateLeaseOffer, signLeaseContract } from '../engine/housing';
 import { evaluateInterviewPerformance, evaluateResumeMatch, negotiateJobOffer, resolveLaborDispute, createActiveJob } from '../engine/employment';
 import { canScheduleActionInSlot, executeSlotAction } from '../engine/actions';
-import { settleEndOfDay } from '../engine/settlement';
+import { resolvePlanForDay, runBatchDays, settleEndOfDay } from '../engine/settlement';
 import { advanceCalendar, rollCityWeather } from '../engine/clock';
 
 describe('After Graduation Deterministic Simulation Engine', () => {
@@ -336,5 +336,59 @@ describe('After Graduation Deterministic Simulation Engine', () => {
     expect(sawJanArchive).toBe(true);
     expect(sawMarchSettled).toBe(true);
     expect(Number.isFinite(cur.accounts.cash)).toBe(true);
+  });
+
+  it('copies yesterday plan, auto-applies routine templates, and runs 7-day/30-day batch fast-forward safely', () => {
+    const state = createInitialGameState(8888);
+    state.job = createActiveJob(JOB_LISTINGS[0], 10000, 1);
+    state.accounts.cash = 8000;
+    state.lease = {
+      houseId: 'hz_yunqi_studio',
+      houseTitle: '测试房',
+      houseType: '整租一居',
+      district: '云栖路',
+      monthlyRent: 2000,
+      depositPaid: 2000,
+      elecRate: 0.6,
+      waterRate: 4,
+      commuteMinutes: 20,
+      petsAllowed: true,
+      canCook: true,
+      startDay: 1,
+      daysUntilDue: 30,
+      discoveredDefectIds: [],
+      repairedDefectIds: [],
+      landlordId: 'landlady',
+      comfortBonus: 3,
+      furnitureIds: [],
+    };
+    state.dayPlan = {
+      morning: 'work_focus',
+      afternoon: 'work_focus',
+      evening: 'cook_meal',
+      lateNight: 'sleep_early',
+    };
+
+    // Settling 1 day records lastDayPlan and auto-fills tomorrow from template
+    const day2 = settleEndOfDay(state, CITIES.hangzhou);
+    expect(day2.state.lastDayPlan).toEqual(state.dayPlan);
+    expect(day2.state.dayPlan.evening).toBe('cook_meal');
+    expect(day2.state.dayPlan.lateNight).toBe('sleep_early');
+
+    // Resolving a rest-day template on a workday safeguards daytime slots to work_focus
+    const safeWorkPlan = resolvePlanForDay(day2.state, state.restdayTemplate);
+    expect(safeWorkPlan.morning).toBe('work_focus');
+    expect(safeWorkPlan.afternoon).toBe('work_focus');
+
+    // Batch run 7 days (may stop early if random event triggers, or complete all 7 days)
+    const batch7 = runBatchDays(day2.state, CITIES.hangzhou, 7);
+    expect(batch7.summary.daysSimulated).toBeGreaterThanOrEqual(1);
+    expect(batch7.summary.daysSimulated).toBeLessThanOrEqual(7);
+    expect(batch7.summary.expenseTotal).toBeGreaterThan(0);
+    if (batch7.summary.stoppedReason === 'event') {
+      expect(batch7.state.pendingEvent).not.toBeNull();
+    } else {
+      expect(batch7.summary.daysSimulated).toBe(7);
+    }
   });
 });

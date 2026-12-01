@@ -1,12 +1,40 @@
-import { CityConfig, GameState } from './types';
+import { ActionId, BatchAdvanceSummary, CityConfig, DayPlan, GameState, TimeSlot } from './types';
 import { advanceCalendar, formatDateLabel, isWorkday, rollCityWeather } from './clock';
 import { applyTransaction, calculateMonthlyPayroll, roundMoney, settleAnnualTax } from './economy';
-import { applyStatsDelta } from './actions';
+import { applyStatsDelta, canScheduleActionInSlot, executeSlotAction } from './actions';
 import { rollDailyEvent } from './events';
 
 export interface DaySettlementSummary {
   state: GameState;
   notices: string[];
+}
+
+const ALL_SLOTS: TimeSlot[] = ['morning', 'afternoon', 'evening', 'lateNight'];
+
+export function resolvePlanForDay(state: GameState, template: DayPlan): DayPlan {
+  const onWorkday = state.job !== null && isWorkday(state.weekdayIndex, state.job.scheduleType, state.day);
+  const resolved: DayPlan = {
+    morning: null,
+    afternoon: null,
+    evening: null,
+    lateNight: null,
+  };
+
+  for (const slot of ALL_SLOTS) {
+    const candidate = template[slot];
+    if (onWorkday && (slot === 'morning' || slot === 'afternoon')) {
+      if (candidate && canScheduleActionInSlot(state, slot, candidate).allowed) {
+        resolved[slot] = candidate;
+      } else {
+        resolved[slot] = 'work_focus';
+      }
+      continue;
+    }
+    if (candidate && canScheduleActionInSlot(state, slot, candidate).allowed) {
+      resolved[slot] = candidate;
+    }
+  }
+  return resolved;
 }
 
 export function settleEndOfDay(state: GameState, city: CityConfig): DaySettlementSummary {
@@ -339,6 +367,9 @@ export function settleEndOfDay(state: GameState, city: CityConfig): DaySettlemen
     }
   }
 
+  // Remember yesterday's plan before rotating to tomorrow
+  next.lastDayPlan = { ...state.dayPlan };
+
   // Update date fields & reset daily schedule slots
   next.day = nextDay;
   next.year = nextCal.year;
@@ -350,15 +381,20 @@ export function settleEndOfDay(state: GameState, city: CityConfig): DaySettlemen
   next.completedSlots = [];
   next.dailyLogs = [];
 
-  // Default next day's daytime slots if employed on a workday
+  // Default or auto-apply template for tomorrow
   const tomorrowWorkday =
     next.job !== null && isWorkday(next.weekdayIndex, next.job.scheduleType, next.day);
-  next.dayPlan = {
-    morning: tomorrowWorkday ? 'work_focus' : null,
-    afternoon: tomorrowWorkday ? 'work_focus' : null,
-    evening: null,
-    lateNight: null,
-  };
+  if (next.autoApplyTemplate) {
+    const tpl = tomorrowWorkday ? next.workdayTemplate : next.restdayTemplate;
+    next.dayPlan = resolvePlanForDay(next, tpl);
+  } else {
+    next.dayPlan = {
+      morning: tomorrowWorkday ? 'work_focus' : null,
+      afternoon: tomorrowWorkday ? 'work_focus' : null,
+      evening: null,
+      lateNight: null,
+    };
+  }
 
   // Roll conditional daily event
   const rolledEvt = rollDailyEvent(next);
@@ -366,4 +402,127 @@ export function settleEndOfDay(state: GameState, city: CityConfig): DaySettlemen
   next.rngState = rolledEvt.nextRngState;
 
   return { state: next, notices };
+}
+
+export function runBatchDays(
+  initialState: GameState,
+  city: CityConfig,
+  daysCount: number
+): { state: GameState; summary: BatchAdvanceSummary } {
+  let cur = { ...initialState };
+  const startLedgerLen = cur.ledger.length;
+  const startSkills = {
+    cooking: cur.skills.cooking.level,
+    repair: cur.skills.repair.level,
+    resilience: cur.skills.resilience.level,
+    career: cur.skills.career.level,
+    finance: cur.skills.finance.level,
+  };
+  const allNotices: string[] = [];
+  let daysSimulated = 0;
+  let stoppedReason: BatchAdvanceSummary['stoppedReason'] = 'completed';
+
+  const MEAL_ACTIONS: ActionId[] = ['cook_meal', 'eat_convenience', 'eat_takeout'];
+
+  for (let i = 0; i < daysCount; i++) {
+    // If an event is already open, stop immediately
+    if (cur.pendingEvent) {
+      stoppedReason = 'event';
+      break;
+    }
+
+    const onWorkday = cur.job !== null && isWorkday(cur.weekdayIndex, cur.job.scheduleType, cur.day);
+    // For Day 1 of batch, honor existing user evening/lateNight selections if set, else apply template
+    const hasPersonalChoices = cur.dayPlan.evening !== null || cur.dayPlan.lateNight !== null;
+    const baseTpl = onWorkday ? cur.workdayTemplate : cur.restdayTemplate;
+    const planToday: DayPlan =
+      i === 0 && hasPersonalChoices ? { ...cur.dayPlan } : resolvePlanForDay(cur, baseTpl);
+
+    // Safety guard: ensure player gets food if hungry and forgot to include a meal in template
+    if (cur.stats.hunger < 48) {
+      const hasMeal = ALL_SLOTS.some((s) => planToday[s] && MEAL_ACTIONS.includes(planToday[s]!));
+      if (!hasMeal) {
+        if (!planToday.evening) {
+          planToday.evening = cur.lease?.canCook || cur.packedItems.includes('rice_cooker') ? 'cook_meal' : 'eat_convenience';
+        } else if (!planToday.lateNight) {
+          planToday.lateNight = 'eat_convenience';
+        }
+      }
+    }
+
+    // Execute remaining uncompleted slots for today
+    for (const slot of ALL_SLOTS) {
+      if (cur.completedSlots.includes(slot)) continue;
+      const act = planToday[slot];
+      if (!act) continue;
+      // Fatigue guard on rest days: avoid heavy draining actions if energy critically low
+      if (cur.stats.energy < 22 && (act === 'parttime_delivery' || act === 'exercise' || act === 'side_freelance')) {
+        const restRes = executeSlotAction(cur, slot, 'meditate_rest', city);
+        cur = restRes.state;
+      } else {
+        const res = executeSlotAction(cur, slot, act, city);
+        cur = res.state;
+      }
+    }
+
+    const settled = settleEndOfDay(cur, city);
+    cur = settled.state;
+    daysSimulated += 1;
+
+    for (const n of settled.notices) {
+      allNotices.push(`第${cur.day - 1}天：${n}`);
+    }
+
+    if (cur.pendingEvent) {
+      stoppedReason = 'event';
+      break;
+    }
+    if (cur.stats.health < 30) {
+      stoppedReason = 'low_health';
+      allNotices.push(`健康值降至 ${cur.stats.health}，已自动暂停快进，请先休息或看病！`);
+      break;
+    }
+    if (cur.accounts.cash + cur.accounts.savings < 0) {
+      stoppedReason = 'low_funds';
+      allNotices.push('现金与储蓄告急，已自动暂停快进，请调整消费或做兼职周转！');
+      break;
+    }
+  }
+
+  // Summarize ledger delta across the simulated days
+  const newEntriesCount = cur.ledger.length - startLedgerLen;
+  const newEntries = newEntriesCount > 0 ? cur.ledger.slice(0, newEntriesCount) : [];
+  let incomeTotal = 0;
+  let expenseTotal = 0;
+  for (const e of newEntries) {
+    if (e.type === 'income' && e.account !== 'housingFund') incomeTotal += e.amount;
+    if (e.type === 'expense') expenseTotal += e.amount;
+  }
+
+  const SKILL_NAMES: Record<keyof typeof startSkills, string> = {
+    cooking: '厨艺',
+    repair: '维修',
+    resilience: '情绪韧性',
+    career: '职场能力',
+    finance: '理财规划',
+  };
+  const skillUps: string[] = [];
+  for (const k of Object.keys(startSkills) as (keyof typeof startSkills)[]) {
+    if (cur.skills[k].level > startSkills[k]) {
+      skillUps.push(`${SKILL_NAMES[k]} Lv.${startSkills[k]} → Lv.${cur.skills[k].level}`);
+    }
+  }
+
+  return {
+    state: cur,
+    summary: {
+      daysSimulated,
+      requestedDays: daysCount,
+      stoppedReason,
+      incomeTotal: roundMoney(incomeTotal),
+      expenseTotal: roundMoney(expenseTotal),
+      skillUps,
+      notices: allNotices.slice(-12),
+    },
+  };
 }

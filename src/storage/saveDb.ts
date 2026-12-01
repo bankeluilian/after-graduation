@@ -83,13 +83,28 @@ export async function clearGameAuto(): Promise<void> {
 }
 
 export function migrateSaveEnvelope(env: SaveEnvelope): SaveEnvelope {
-  // Future migrations handle older versions cleanly here
+  const defaultWorkTpl = {
+    morning: 'work_focus' as const,
+    afternoon: 'work_focus' as const,
+    evening: 'cook_meal' as const,
+    lateNight: 'sleep_early' as const,
+  };
+  const defaultRestTpl = {
+    morning: 'clean_room' as const,
+    afternoon: 'exercise' as const,
+    evening: 'cook_meal' as const,
+    lateNight: 'sleep_early' as const,
+  };
   return {
     ...env,
     version: SAVE_VERSION,
     state: {
       ...env.state,
       version: SAVE_VERSION,
+      lastDayPlan: env.state.lastDayPlan ?? null,
+      workdayTemplate: env.state.workdayTemplate ?? defaultWorkTpl,
+      restdayTemplate: env.state.restdayTemplate ?? defaultRestTpl,
+      autoApplyTemplate: env.state.autoApplyTemplate ?? true,
     },
   };
 }

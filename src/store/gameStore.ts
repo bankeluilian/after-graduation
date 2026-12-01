@@ -4,8 +4,10 @@ import {
   ActionId,
   ActiveJob,
   BackgroundId,
+  BatchAdvanceSummary,
   CharacterProfile,
   CityId,
+  DayPlan,
   GameEventChoice,
   GamePhase,
   GameState,
@@ -32,7 +34,7 @@ import { calculatePackingSummary } from '../engine/packing';
 import { signLeaseContract } from '../engine/housing';
 import { createActiveJob, negotiateJobOffer, resolveLaborDispute } from '../engine/employment';
 import { addSkillXp, applyStatsDelta, canScheduleActionInSlot, executeSlotAction } from '../engine/actions';
-import { settleEndOfDay } from '../engine/settlement';
+import { resolvePlanForDay, runBatchDays, settleEndOfDay } from '../engine/settlement';
 import { resolveEventChoice } from '../engine/events';
 import { formatDateLabel, isWorkday, rollCityWeather } from '../engine/clock';
 import { clearGameAuto, loadGameAuto, saveGameAuto, SAVE_VERSION } from '../storage/saveDb';
@@ -118,6 +120,20 @@ export function createInitialGameState(seed = 20260701): GameState {
       evening: null,
       lateNight: null,
     },
+    lastDayPlan: null,
+    workdayTemplate: {
+      morning: 'work_focus',
+      afternoon: 'work_focus',
+      evening: 'cook_meal',
+      lateNight: 'sleep_early',
+    },
+    restdayTemplate: {
+      morning: 'clean_room',
+      afternoon: 'exercise',
+      evening: 'cook_meal',
+      lateNight: 'sleep_early',
+    },
+    autoApplyTemplate: true,
     completedSlots: [],
     dailyLogs: [],
     npcs: createInitialNpcRelations(),
@@ -193,9 +209,11 @@ interface GameStore {
   hasSavedGame: boolean;
   savedPreviewLabel: string | null;
   lastSettlementNotices: string[];
+  lastBatchSummary: BatchAdvanceSummary | null;
   setActiveScreen: (screen: ActiveScreen) => void;
   setToast: (msg: string | null) => void;
   clearSettlementNotices: () => void;
+  clearBatchSummary: () => void;
 
   // Save / Init
   hydrateFromSave: () => Promise<void>;
@@ -217,6 +235,11 @@ interface GameStore {
   setSlotAction: (slot: TimeSlot, actionId: ActionId | null) => void;
   executeSingleSlot: (slot: TimeSlot) => void;
   executeFullDayAndAdvance: () => ActionExecutionLog[];
+  copyYesterdayPlan: () => void;
+  saveCurrentAsTemplate: (kind: 'workday' | 'restday') => void;
+  applyRoutinePreset: (preset: 'balanced' | 'hustler' | 'sidehustle') => void;
+  toggleAutoApplyTemplate: (enabled: boolean) => void;
+  advanceMultipleDays: (daysCount: 7 | 30) => void;
 
   // Housing
   signLease: (
@@ -268,10 +291,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
   hasSavedGame: false,
   savedPreviewLabel: null,
   lastSettlementNotices: [],
+  lastBatchSummary: null,
 
   setActiveScreen: (screen) => set({ activeScreen: screen }),
   setToast: (msg) => set({ toast: msg }),
   clearSettlementNotices: () => set({ lastSettlementNotices: [] }),
+  clearBatchSummary: () => set({ lastBatchSummary: null }),
 
   hydrateFromSave: async () => {
     const env = await loadGameAuto();
@@ -583,6 +608,130 @@ export const useGameStore = create<GameStore>((set, get) => ({
       toast: `已度过第 ${s.game.day} 天，迎来新的一天！`,
     });
     return logs;
+  },
+
+  copyYesterdayPlan: () =>
+    set((s) => {
+      if (!s.game.lastDayPlan) {
+        return { toast: '还没有昨日的日程记录，先过完第一天或直接选用预设模板吧～' };
+      }
+      const nextPlan = resolvePlanForDay(s.game, s.game.lastDayPlan);
+      // Preserve any already completed slots today
+      for (const doneSlot of s.game.completedSlots) {
+        nextPlan[doneSlot] = s.game.dayPlan[doneSlot];
+      }
+      const next = { ...s.game, dayPlan: nextPlan };
+      persist(next);
+      return { game: next, toast: '已一键复制昨日可复用时段安排！' };
+    }),
+
+  saveCurrentAsTemplate: (kind) =>
+    set((s) => {
+      const tpl: DayPlan = { ...s.game.dayPlan };
+      const next: GameState =
+        kind === 'workday'
+          ? { ...s.game, workdayTemplate: tpl, autoApplyTemplate: true }
+          : { ...s.game, restdayTemplate: tpl, autoApplyTemplate: true };
+      persist(next);
+      return {
+        game: next,
+        toast: `已设为${kind === 'workday' ? '工作日' : '休息日'}默认作息模板，并开启自动沿用！`,
+      };
+    }),
+
+  applyRoutinePreset: (preset) =>
+    set((s) => {
+      const presets: Record<
+        'balanced' | 'hustler' | 'sidehustle',
+        { label: string; work: DayPlan; rest: DayPlan }
+      > = {
+        balanced: {
+          label: '🌱 养生攒钱流',
+          work: {
+            morning: 'work_focus',
+            afternoon: 'work_focus',
+            evening: 'cook_meal',
+            lateNight: 'sleep_early',
+          },
+          rest: {
+            morning: 'clean_room',
+            afternoon: 'exercise',
+            evening: 'cook_meal',
+            lateNight: 'sleep_early',
+          },
+        },
+        hustler: {
+          label: '💼 职场冲刺流',
+          work: {
+            morning: 'work_proactive',
+            afternoon: 'work_focus',
+            evening: 'study_career',
+            lateNight: 'meditate_rest',
+          },
+          rest: {
+            morning: 'apply_jobs',
+            afternoon: 'study_career',
+            evening: 'social_hangout',
+            lateNight: 'sleep_early',
+          },
+        },
+        sidehustle: {
+          label: '🎬 副业创收流',
+          work: {
+            morning: 'work_focus',
+            afternoon: 'work_focus',
+            evening: 'side_content',
+            lateNight: 'sleep_early',
+          },
+          rest: {
+            morning: 'parttime_delivery',
+            afternoon: 'side_content',
+            evening: 'cook_meal',
+            lateNight: 'sleep_early',
+          },
+        },
+      };
+      const chosen = presets[preset];
+      const onWork = s.game.job !== null && isWorkday(s.game.weekdayIndex, s.game.job.scheduleType, s.game.day);
+      const targetToday = resolvePlanForDay(s.game, onWork ? chosen.work : chosen.rest);
+      for (const doneSlot of s.game.completedSlots) {
+        targetToday[doneSlot] = s.game.dayPlan[doneSlot];
+      }
+      const next: GameState = {
+        ...s.game,
+        workdayTemplate: chosen.work,
+        restdayTemplate: chosen.rest,
+        autoApplyTemplate: true,
+        dayPlan: targetToday,
+      };
+      persist(next);
+      return {
+        game: next,
+        toast: `已启用「${chosen.label}」作息模板，并自动填好今日日程！`,
+      };
+    }),
+
+  toggleAutoApplyTemplate: (enabled) =>
+    set((s) => {
+      const next = { ...s.game, autoApplyTemplate: enabled };
+      persist(next);
+      return {
+        game: next,
+        toast: enabled ? '已开启：跨天自动沿用工作日/休息日模板' : '已关闭：每天手动自由安排日程',
+      };
+    }),
+
+  advanceMultipleDays: (daysCount) => {
+    const s = get();
+    const city = CITIES[s.game.cityId];
+    const { state: next, summary } = runBatchDays(s.game, city, daysCount);
+    persist(next);
+    set({
+      game: next,
+      lastBatchSummary: summary,
+      lastSettlementNotices: [],
+      toast: `已按模板连续推进 ${summary.daysSimulated} 天！`,
+    });
   },
 
   signLease: (house, agreedRent, discoveredDefectIds, repairedDefectIds) => {

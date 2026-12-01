@@ -453,6 +453,10 @@ export interface GameState {
   pendingOfferJobId: string | null;
   pendingOfferSalary: number | null;
   dayPlan: DayPlan;
+  lastDayPlan: DayPlan | null;
+  workdayTemplate: DayPlan;
+  restdayTemplate: DayPlan;
+  autoApplyTemplate: boolean;
   completedSlots: TimeSlot[];
   dailyLogs: ActionExecutionLog[];
   npcs: Record<string, NpcRelation>;
@@ -466,4 +470,14 @@ export interface GameState {
   pendingEvent: ActiveEventModal | null;
   lastEventDay: Record<string, number>;
   preservedMeatMealsLeft: number;
+}
+
+export interface BatchAdvanceSummary {
+  daysSimulated: number;
+  requestedDays: number;
+  stoppedReason: 'completed' | 'event' | 'low_health' | 'low_funds';
+  incomeTotal: number;
+  expenseTotal: number;
+  skillUps: string[];
+  notices: string[];
 }

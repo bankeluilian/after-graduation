@@ -3,6 +3,7 @@ import { CITIES } from './content/cities';
 import { formatDateLabel } from './engine/clock';
 import { ActiveScreen, useGameStore } from './store/gameStore';
 import {
+  BatchSummaryModal,
   EventTriggerModal,
   ProtagonistAvatar,
   SettlementNoticesModal,
@@ -48,9 +49,11 @@ export const App: React.FC = () => {
     activeScreen,
     toast,
     lastSettlementNotices,
+    lastBatchSummary,
     setActiveScreen,
     setToast,
     clearSettlementNotices,
+    clearBatchSummary,
     hydrateFromSave,
     resolvePendingEvent,
   } = useGameStore();
@@ -297,8 +300,19 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {/* Batch Multi-Day Summary Modal (takes precedence so player reads week/month recap first) */}
+      {lastBatchSummary && (
+        <BatchSummaryModal
+          day={game.day}
+          dateLabel={dateLabel}
+          summary={lastBatchSummary}
+          hasPendingEvent={Boolean(game.pendingEvent)}
+          onClose={clearBatchSummary}
+        />
+      )}
+
       {/* Event Modal */}
-      {game.pendingEvent && (
+      {!lastBatchSummary && game.pendingEvent && (
         <EventTriggerModal
           event={game.pendingEvent}
           onChoose={(c) => resolvePendingEvent(c)}
@@ -306,7 +320,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Morning Settlement Modal */}
-      {!game.pendingEvent && lastSettlementNotices.length > 0 && (
+      {!lastBatchSummary && !game.pendingEvent && lastSettlementNotices.length > 0 && (
         <SettlementNoticesModal
           day={game.day}
           dateLabel={dateLabel}
