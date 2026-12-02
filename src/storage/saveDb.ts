@@ -105,6 +105,12 @@ export function migrateSaveEnvelope(env: SaveEnvelope): SaveEnvelope {
       workdayTemplate: env.state.workdayTemplate ?? defaultWorkTpl,
       restdayTemplate: env.state.restdayTemplate ?? defaultRestTpl,
       autoApplyTemplate: env.state.autoApplyTemplate ?? true,
+      ownedProperty: env.state.ownedProperty ?? null,
+      ownedVehicle: env.state.ownedVehicle ?? null,
+      investments: env.state.investments ?? {},
+      marketIndex: env.state.marketIndex ?? 1000,
+      purchasedLifestyleIds: env.state.purchasedLifestyleIds ?? [],
+      travelCount: env.state.travelCount ?? 0,
     },
   };
 }

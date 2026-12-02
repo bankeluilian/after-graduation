@@ -7,10 +7,27 @@ import { createInitialGameState } from '../store/gameStore';
 import {
   applyTransaction,
   calculateMonthlyPayroll,
+  computeTotalNetWorth,
   repayCreditCard,
   settleAnnualTax,
   summarizeMonthLedger,
 } from '../engine/economy';
+import {
+  LIFESTYLE_UPGRADES,
+  PROPERTY_CATALOG,
+  TRAVEL_PACKAGES,
+  VEHICLE_CATALOG,
+} from '../content/wealth';
+import {
+  bookTravelPackage,
+  buyInvestment,
+  buyLifestyleUpgrade,
+  getCityPropertyQuote,
+  prepayMortgage,
+  purchaseProperty,
+  purchaseVehicle,
+  redeemInvestment,
+} from '../engine/wealth';
 import {
   autoPackRemaining,
   calculatePackingSummary,
@@ -459,5 +476,99 @@ describe('After Graduation Deterministic Simulation Engine', () => {
 
     expect(getRoomComfortTier(4).label).toBe('简陋落脚');
     expect(getRoomComfortTier(16).label).toBe('梦中情房');
+  });
+
+  it('supports buying property with housing fund offset, vehicle upgrade, investments, travel, and lifestyle treats with balanced net worth', () => {
+    let s = createInitialGameState(9001);
+    s.accounts.cash = 120000;
+    s.accounts.housingFund = 15000;
+
+    // Start with a leased apartment & deposit
+    const house = HOUSE_LISTINGS.find((h) => h.id === 'hz_yunqi_studio')!;
+    const leased = signLeaseContract({
+      house,
+      agreedRent: 2000,
+      discoveredDefectIds: [],
+      repairedDefectIds: [],
+      accounts: s.accounts,
+      ledger: s.ledger,
+      ctx: { day: 1, year: 1, month: 7, dayOfMonth: 1 },
+      existingLease: null,
+    });
+    expect(leased.ok).toBe(true);
+    s = { ...s, accounts: leased.accounts, ledger: leased.ledger, lease: leased.lease };
+
+    // 1. Buy apartment with 20% down payment + housing fund offset
+    const propDef = PROPERTY_CATALOG[0];
+    const quote = getCityPropertyQuote(propDef, 'hangzhou', s.accounts.housingFund, 'mortgage');
+    expect(quote.housingFundUsed).toBe(15000);
+    const nwBeforeBuy = computeTotalNetWorth(s);
+
+    const boughtProp = purchaseProperty({ state: s, def: propDef, mode: 'mortgage' });
+    expect(boughtProp.ok).toBe(true);
+    s = boughtProp.state;
+    expect(s.lease).toBeNull();
+    expect(s.ownedProperty?.loanRemaining).toBe(quote.loanTotal);
+    expect(s.accounts.housingDeposit).toBe(0);
+    expect(s.achievements).toContain('有房一族');
+    expect(computeTotalNetWorth(s)).toBe(nwBeforeBuy);
+
+    // Prepay part of mortgage cleanly
+    const prepay = prepayMortgage(s, 10000);
+    expect(prepay.ok).toBe(true);
+    s = prepay.state;
+    expect(s.ownedProperty?.loanRemaining).toBe(quote.loanTotal - 10000);
+    expect(computeTotalNetWorth(s)).toBe(nwBeforeBuy);
+
+    // 2. Buy scooter; verify SUV fails when cash is short, then succeeds with sufficient savings
+    const scooterRes = purchaseVehicle(s, VEHICLE_CATALOG[0]);
+    expect(scooterRes.ok).toBe(true);
+    s = scooterRes.state;
+    expect(purchaseVehicle(s, VEHICLE_CATALOG[2]).ok).toBe(false);
+    s.accounts.savings = 160000;
+    const suvRes = purchaseVehicle(s, VEHICLE_CATALOG[2]);
+    expect(suvRes.ok).toBe(true);
+    s = suvRes.state;
+    expect(s.ownedVehicle?.id).toBe('veh_suv');
+    expect(s.achievements).toContain('有车一族');
+
+    // Homeowner with SUV incurs neither hostel fee nor workday commute fee
+    s.job = createActiveJob(JOB_LISTINGS[0], 12000, 1);
+    const settled1 = settleEndOfDay(s, CITIES.hangzhou);
+    expect(settled1.state.ledger.some((e) => e.title.includes('青旅/短租'))).toBe(false);
+    expect(settled1.state.ledger.some((e) => e.title === '每日通勤交通费')).toBe(false);
+    s = settled1.state;
+
+    // 3. Invest in ETF + Money fund, tick a day, and redeem
+    const inv1 = buyInvestment(s, 'fin_money_fund', 10000);
+    expect(inv1.ok).toBe(true);
+    s = inv1.state;
+    const inv2 = buyInvestment(s, 'fin_index_etf', 10000);
+    expect(inv2.ok).toBe(true);
+    s = inv2.state;
+    const settledMarket = settleEndOfDay(s, CITIES.hangzhou);
+    s = settledMarket.state;
+    expect(s.investments['fin_money_fund'].currentValue).toBeGreaterThanOrEqual(10000);
+    const cashBeforeRedeem = s.accounts.cash;
+    const redeemed = redeemInvestment(s, 'fin_money_fund', 1);
+    expect(redeemed.ok).toBe(true);
+    s = redeemed.state;
+    expect(s.investments['fin_money_fund']).toBeUndefined();
+    expect(s.accounts.cash).toBeGreaterThan(cashBeforeRedeem);
+
+    // 4. Book self-drive discounted travel + lifestyle filial gift
+    const cashBeforeTrip = s.accounts.cash;
+    const trip = TRAVEL_PACKAGES[0];
+    const booked = bookTravelPackage(s, trip);
+    expect(booked.ok).toBe(true);
+    s = booked.state;
+    expect(s.travelCount).toBe(1);
+    expect(s.accounts.cash).toBe(cashBeforeTrip - Math.round(trip.price * 0.85));
+    expect(s.album.some((a) => a.category === '旅行')).toBe(true);
+
+    const filial = LIFESTYLE_UPGRADES.find((l) => l.id === 'life_filial_gift')!;
+    const upgraded = buyLifestyleUpgrade(s, filial);
+    expect(upgraded.ok).toBe(true);
+    expect(upgraded.state.achievements).toContain('反哺之家');
   });
 });

@@ -117,7 +117,7 @@ export const HousingScreen: React.FC = () => {
                   : 'bg-[#FFF8EE] border-[#DFBF9F] text-[#7A5943]'
               }`}
             >
-              房间装修 ({game.lease?.furnitureIds.length ?? 0}/{FURNITURE_CATALOG.length})
+              房间装修 ({(game.ownedProperty?.furnitureIds ?? game.lease?.furnitureIds ?? []).length}/{FURNITURE_CATALOG.length})
             </button>
           </div>
         </div>
@@ -436,7 +436,36 @@ export const HousingScreen: React.FC = () => {
         ) : (
           /* Furniture & Decoration Tab */
           <div className="space-y-4">
-            {game.lease ? (
+            {game.ownedProperty ? (
+              (() => {
+                const tier = getRoomComfortTier(game.ownedProperty!.comfortBonus);
+                return (
+                  <div className="cream-card-soft p-3.5 flex flex-col sm:flex-row sm:items-center gap-3 border-2 border-[#82C692]">
+                    <img
+                      src={game.ownedProperty!.sceneImage}
+                      alt={game.ownedProperty!.title}
+                      className="w-full sm:w-36 h-28 sm:h-24 rounded-xl object-cover border-2 border-[#C8A17E] shrink-0"
+                    />
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-black text-[#5A3E2B]">
+                          🏡 自有房产：{game.ownedProperty!.title}
+                        </span>
+                        <span
+                          style={{ backgroundColor: tier.badgeBg }}
+                          className="px-2.5 py-0.5 rounded-full border border-[#8A6852] text-[11px] font-black text-[#5A3E2B]"
+                        >
+                          {tier.emoji} {tier.label} · 舒适 +{game.ownedProperty!.comfortBonus}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#7A5943]">
+                        已经住进自己买下的家！继续选购软装家具会让每晚睡眠恢复与心情进一步提升～
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : game.lease ? (
               (() => {
                 const leasedHouse = HOUSE_LISTINGS.find((h) => h.id === game.lease!.houseId);
                 const tier = getRoomComfortTier(game.lease!.comfortBonus);
@@ -534,13 +563,16 @@ export const HousingScreen: React.FC = () => {
               })()
             ) : (
               <div className="p-3 rounded-2xl bg-[#FFF3DC] border border-[#DFBF9F] text-xs font-bold text-[#7A5943]">
-                💡 先签下租房合约，就能把喜欢的台灯、地毯和绿植搬进房间，还能亲手改造小窝瑕疵啦！
+                💡 先签下租房合约或买下一套属于自己的房，就能把喜欢的台灯、地毯和绿植搬进房间啦！
               </div>
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {FURNITURE_CATALOG.map((item) => {
-                const owned = game.lease?.furnitureIds.includes(item.id) ?? false;
+                const owned =
+                  (game.ownedProperty?.furnitureIds ?? game.lease?.furnitureIds ?? []).includes(
+                    item.id
+                  );
                 return (
                   <div
                     key={item.id}

@@ -2,10 +2,10 @@ import React, { useState } from 'react';
 import { CITIES } from '../../content/cities';
 import { MALL_ITEMS } from '../../content/items';
 import { NPC_PROFILES } from '../../content/npcs';
-import { settleAnnualTax } from '../../engine/economy';
+import { settleAnnualTax, computeTotalNetWorth } from '../../engine/economy';
 import { ActiveScreen, useGameStore } from '../../store/gameStore';
 
-// ================== 1. 手机桌面（12款原创虚拟APP） ==================
+// ================== 1. 手机桌面（15款原创虚拟APP） ==================
 export const PhoneDesktopScreen: React.FC = () => {
   const { game, setActiveScreen } = useGameStore();
   const unreadChats = game.chatMessages.filter((m) => m.choices && !m.resolvedChoiceId).length;
@@ -20,6 +20,7 @@ export const PhoneDesktopScreen: React.FC = () => {
   }[] = [
     { title: '招聘通', subtitle: '求职·面试', icon: './assets/icons/job.png', screen: 'jobs', bg: '#FFE8D6' },
     { title: '安居家', subtitle: '看房·租房', icon: './assets/icons/rent.png', screen: 'housing', bg: '#FFE2E2' },
+    { title: '置业·理财', subtitle: '买房买车基金', icon: './assets/icons/finance.png', screen: 'wealth', bg: '#FFEED8' },
     {
       title: '社交圈',
       subtitle: '室友·前辈',
@@ -29,11 +30,13 @@ export const PhoneDesktopScreen: React.FC = () => {
       bg: '#E8F6EA',
     },
     { title: '钱包', subtitle: '五账·预算', icon: './assets/icons/finance.png', screen: 'finance', bg: '#FFF4CC' },
+    { title: '悦享游', subtitle: '度假·品质', icon: './assets/icons/life.png', screen: 'wealth', bg: '#E5F6E8' },
     { title: '城市地图', subtitle: '街区·导航', icon: './assets/icons/map.png', screen: 'map', bg: '#E4F1FF' },
     { title: '二手集市', subtitle: '闲置变现', icon: './assets/icons/shop.png', screen: 'secondhand', bg: '#FFEAD2' },
     { title: '内容社区', subtitle: '副业·接单', icon: './assets/icons/sidehustle.png', screen: 'sidehustle', bg: '#E7F6E5' },
     { title: '生活商城', subtitle: '晚市7折菜', icon: './assets/icons/life.png', screen: 'shop', bg: '#FFE6EA' },
     { title: '政务服务', subtitle: '社保·公积金', icon: './assets/icons/growth.png', screen: 'gov', bg: '#ECE4FF' },
+    { title: '技能树', subtitle: '成长·进阶', icon: './assets/icons/skill.png', screen: 'skills', bg: '#E8F4FF' },
     { title: '日历', subtitle: '日程·排班', icon: './assets/icons/schedule.png', screen: 'schedule', bg: '#FFF2D8' },
     { title: '时光相册', subtitle: '成长纪念', icon: './assets/icons/album.png', screen: 'album', bg: '#FFE3EC' },
     { title: '宠物家园', subtitle: '领养·照护', icon: './assets/icons/pet.png', screen: 'pet', bg: '#FFEED9' },
@@ -559,8 +562,19 @@ export const CityMapScreen: React.FC = () => {
   const city = CITIES[game.cityId];
 
   const places = [
-    { name: '居住区 · 出租屋', desc: game.lease ? game.lease.houseTitle : '暂住青旅（点击看房）', screen: 'housing' as const, icon: './assets/icons/rent.png' },
+    {
+      name: '居住区 · 我的小窝',
+      desc: game.ownedProperty
+        ? `自有房产：${game.ownedProperty.title}`
+        : game.lease
+        ? game.lease.houseTitle
+        : '暂住青旅（点击看房）',
+      screen: (game.ownedProperty ? 'wealth' : 'housing') as ActiveScreen,
+      icon: './assets/icons/rent.png',
+    },
     { name: '中央商业区 · 职场', desc: game.job ? game.job.companyName : '点击浏览校招岗位', screen: 'jobs' as const, icon: './assets/icons/job.png' },
+    { name: '城市置业与汽车城', desc: '买房置业（支持公积金）· 选购座驾', screen: 'wealth' as const, icon: './assets/icons/finance.png' },
+    { name: '滨江旅行社与品质生活', desc: '基金股票理财 · 度假旅行 · 父母心意', screen: 'wealth' as const, icon: './assets/icons/life.png' },
     { name: '生活街区 · 超市菜场', desc: '买菜做饭、晚7点后生鲜7折', screen: 'shop' as const, icon: './assets/icons/life.png' },
     { name: '街角夜市 · 副业点', desc: '摆摊、自媒体打卡、街头漫步', screen: 'sidehustle' as const, icon: './assets/icons/sidehustle.png' },
     { name: '政务大厅 · 便民中心', desc: '五险一金查询与租房提取', screen: 'gov' as const, icon: './assets/icons/growth.png' },
@@ -641,14 +655,7 @@ export const AlbumScreen: React.FC = () => {
 export const ProfileScreen: React.FC = () => {
   const { game, resetAllAndRestart, setToast } = useGameStore();
   const city = CITIES[game.cityId];
-  const netWorth = Math.round(
-    game.accounts.cash +
-      game.accounts.savings +
-      game.accounts.housingFund +
-      game.accounts.housingDeposit +
-      game.accounts.assetsValue -
-      game.accounts.creditDebt
-  );
+  const netWorth = computeTotalNetWorth(game);
 
   const exportSaveJson = () => {
     const blob = new Blob([JSON.stringify(game, null, 2)], { type: 'application/json' });

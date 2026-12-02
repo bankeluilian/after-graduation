@@ -495,10 +495,11 @@ export function executeSlotAction(
       break;
     }
     case 'browse_houses': {
-      const commuteFee = city.commuteTicketBase;
+      const discount = next.ownedVehicle?.commuteDiscount ?? 0;
+      const commuteFee = Math.round(city.commuteTicketBase * (1 - discount));
       chargeExpense(commuteFee, 'commute', '看房交通费');
       next.stats = applyStatsDelta(next.stats, { energy: -16, hunger: -10 });
-      summary = `实地奔波看了几处街区房源（交通费 ¥${commuteFee}），可在「安居家」App 查看并砍价签约。`;
+      summary = `实地奔波看了几处街区房源（${commuteFee === 0 ? '自驾省下交通费' : `交通费 ¥${commuteFee}`}），可在「安居家」App 查看并砍价签约。`;
       break;
     }
     case 'cook_meal': {
@@ -571,28 +572,30 @@ export function executeSlotAction(
       break;
     }
     case 'exercise': {
+      const spaBoost = next.purchasedLifestyleIds.includes('life_spa_card') ? 5 : 0;
       const sk = addSkillXp(next.skills, 'resilience', 20);
       next.skills = sk.skills;
       next.stats = applyStatsDelta(next.stats, {
-        energy: -16,
-        health: +6,
-        mood: +10,
-        stress: -12,
+        energy: -16 + spaBoost,
+        health: 6 + spaBoost,
+        mood: 10 + spaBoost,
+        stress: -12 - spaBoost,
         hygiene: -10,
         sleepQuality: +8,
       });
-      summary = '去附近公园慢跑一圈，身心舒畅，压力 -12、心情 +10。';
+      summary = `去${spaBoost > 0 ? '会籍恒温健身SPA馆' : '附近公园'}锻炼放松，身心舒畅，压力 -${12 + spaBoost}、心情 +${10 + spaBoost}。`;
       break;
     }
     case 'meditate_rest': {
+      const spaBoost = next.purchasedLifestyleIds.includes('life_spa_card') ? 6 : 0;
       const sk = addSkillXp(next.skills, 'resilience', 14);
       next.skills = sk.skills;
       next.stats = applyStatsDelta(next.stats, {
-        energy: +16,
-        mood: +8,
-        stress: -14,
+        energy: 16 + spaBoost,
+        mood: 8 + Math.round(spaBoost / 2),
+        stress: -14 - spaBoost,
       });
-      summary = '窝在房间静心听歌喝茶，精力 +16、压力 -14。';
+      summary = `窝在房间${spaBoost > 0 ? '享受SPA香氛护理与' : ''}静心听歌喝茶，精力 +${16 + spaBoost}、压力 -${14 + spaBoost}。`;
       break;
     }
     case 'parttime_delivery': {
@@ -612,11 +615,13 @@ export function executeSlotAction(
     }
     case 'side_content': {
       const hasLaptop = next.packedItems.includes('laptop');
+      const rigMul = next.purchasedLifestyleIds.includes('life_creator_rig') ? 1.3 : 1;
       const { value: reach, nextState: s1 } = nextInt(next.rngState, 12, 48);
       next.rngState = s1;
       const gainedFans = reach + Math.round(next.sideHustle.followers * 0.04);
       const nextFollowers = next.sideHustle.followers + gainedFans;
-      const adRev = nextFollowers >= 300 ? Math.round(45 + nextFollowers * 0.08) : 18;
+      const baseAdRev = nextFollowers >= 300 ? Math.round(45 + nextFollowers * 0.08) : 18;
+      const adRev = Math.round(baseAdRev * rigMul);
       addIncome(adRev, 'side_hustle', '内容创作激励/商单收益');
       next.sideHustle = {
         ...next.sideHustle,
@@ -628,15 +633,16 @@ export function executeSlotAction(
         energy: hasLaptop ? -15 : -22,
         mood: +6,
       });
-      summary = `发布了新图文/视频！涨粉 ${gainedFans}（总粉丝 ${nextFollowers}），入账激励 ¥${adRev}。`;
+      summary = `发布了新图文/视频！涨粉 ${gainedFans}（总粉丝 ${nextFollowers}），入账激励 ¥${adRev}${rigMul > 1 ? '（工作站+30%）' : ''}。`;
       break;
     }
     case 'side_freelance': {
       const finLv = next.skills.finance.level;
       const carLv = next.skills.career.level;
+      const rigMul = next.purchasedLifestyleIds.includes('life_creator_rig') ? 1.3 : 1;
       const { value: randPay, nextState: s1 } = nextInt(next.rngState, 120, 220);
       next.rngState = s1;
-      const income = Math.round(randPay * (1 + (carLv - 1) * 0.12 + (finLv - 1) * 0.08));
+      const income = Math.round(randPay * (1 + (carLv - 1) * 0.12 + (finLv - 1) * 0.08) * rigMul);
       addIncome(income, 'side_hustle', '自由职业外包接单');
       next.sideHustle = {
         ...next.sideHustle,
@@ -646,7 +652,7 @@ export function executeSlotAction(
       const sk = addSkillXp(next.skills, 'career', 14);
       next.skills = sk.skills;
       next.stats = applyStatsDelta(next.stats, { energy: -22, stress: +8 });
-      summary = `高质交付一份自由职业委托单，净赚 ¥${income}！`;
+      summary = `高质交付一份自由职业委托单，净赚 ¥${income}${rigMul > 1 ? '（工作站+30%）' : ''}！`;
       break;
     }
     case 'side_stall': {

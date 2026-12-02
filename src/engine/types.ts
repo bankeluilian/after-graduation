@@ -16,6 +16,10 @@ export type ExpenseCategory =
   | 'tax_insurance'
   | 'shipping'
   | 'interest'
+  | 'investment'
+  | 'asset_purchase'
+  | 'travel'
+  | 'loan'
   | 'other';
 
 export type IncomeCategory =
@@ -28,6 +32,8 @@ export type IncomeCategory =
   | 'tax_refund'
   | 'housing_fund_withdraw'
   | 'deposit_refund'
+  | 'investment_return'
+  | 'property_income'
   | 'interest';
 
 export interface LedgerEntry {
@@ -332,8 +338,51 @@ export interface AlbumPhoto {
   dateLabel: string;
   title: string;
   caption: string;
-  category: '毕业' | '职场' | '安居' | '生活' | '社交' | '宠物';
+  category: '毕业' | '职场' | '安居' | '生活' | '社交' | '宠物' | '置业' | '旅行';
   image: string;
+}
+
+export interface PropertyOwnership {
+  id: string;
+  cityId: CityId;
+  title: string;
+  tierName: string;
+  area: number;
+  totalPrice: number;
+  downPaymentPaid: number;
+  loanTotal: number;
+  loanRemaining: number;
+  monthlyMortgage: number;
+  monthlyPropertyFee: number;
+  purchasedDay: number;
+  comfortBonus: number;
+  marketValue: number;
+  furnitureIds: string[];
+  sceneImage: string;
+}
+
+export interface OwnedVehicle {
+  id: string;
+  name: string;
+  tierName: string;
+  price: number;
+  marketValue: number;
+  monthlyUpkeep: number;
+  commuteDiscount: number;
+  moodBonus: number;
+  purchasedDay: number;
+  description: string;
+  sceneImage: string;
+}
+
+export interface InvestmentHolding {
+  productId: string;
+  name: string;
+  risk: 'low' | 'medium' | 'high';
+  principal: number;
+  currentValue: number;
+  cumulativeProfit: number;
+  lastDailyPct: number;
 }
 
 export interface GameEventChoice {
@@ -470,6 +519,12 @@ export interface GameState {
   pendingEvent: ActiveEventModal | null;
   lastEventDay: Record<string, number>;
   preservedMeatMealsLeft: number;
+  ownedProperty: PropertyOwnership | null;
+  ownedVehicle: OwnedVehicle | null;
+  investments: Record<string, InvestmentHolding>;
+  marketIndex: number;
+  purchasedLifestyleIds: string[];
+  travelCount: number;
 }
 
 export interface BatchAdvanceSummary {

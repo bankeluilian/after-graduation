@@ -20,7 +20,18 @@ import {
   TimeSlot,
 } from '../engine/types';
 import { CITIES } from '../content/cities';
-import { FURNITURE_CATALOG, MALL_ITEMS, PACKING_CATALOG, PACKING_ITEMS } from '../content/items';
+import {
+  FURNITURE_CATALOG,
+  MALL_ITEMS,
+  PACKING_CATALOG,
+  PACKING_ITEMS,
+} from '../content/items';
+import {
+  LIFESTYLE_UPGRADES,
+  PROPERTY_CATALOG,
+  TRAVEL_PACKAGES,
+  VEHICLE_CATALOG,
+} from '../content/wealth';
 import { HOUSE_LISTINGS } from '../content/houses';
 import { JOB_LISTINGS } from '../content/jobs';
 import { createInitialChatMessages, createInitialNpcRelations } from '../content/npcs';
@@ -36,6 +47,15 @@ import { createActiveJob, negotiateJobOffer, resolveLaborDispute } from '../engi
 import { addSkillXp, applyStatsDelta, canScheduleActionInSlot, executeSlotAction } from '../engine/actions';
 import { resolvePlanForDay, runBatchDays, settleEndOfDay } from '../engine/settlement';
 import { resolveEventChoice } from '../engine/events';
+import {
+  bookTravelPackage,
+  buyInvestment,
+  buyLifestyleUpgrade,
+  prepayMortgage,
+  purchaseProperty,
+  purchaseVehicle,
+  redeemInvestment,
+} from '../engine/wealth';
 import { formatDateLabel, isWorkday, rollCityWeather } from '../engine/clock';
 import { clearGameAuto, loadGameAuto, saveGameAuto, SAVE_VERSION } from '../storage/saveDb';
 
@@ -181,6 +201,12 @@ export function createInitialGameState(seed = 20260701): GameState {
     pendingEvent: null,
     lastEventDay: {},
     preservedMeatMealsLeft: 0,
+    ownedProperty: null,
+    ownedVehicle: null,
+    investments: {},
+    marketIndex: 1000,
+    purchasedLifestyleIds: [],
+    travelCount: 0,
   };
 }
 
@@ -200,7 +226,8 @@ export type ActiveScreen =
   | 'pet'
   | 'album'
   | 'gov'
-  | 'secondhand';
+  | 'secondhand'
+  | 'wealth';
 
 interface GameStore {
   game: GameState;
@@ -250,6 +277,15 @@ interface GameStore {
   ) => { ok: boolean; reason?: string };
   buyFurniture: (furnitureId: string) => { ok: boolean; reason?: string };
   repairLeaseDefect: (defectId: string) => { ok: boolean; reason?: string };
+
+  // Property, Vehicles, Finance Investments, Travel & Lifestyle
+  buyProperty: (propertyId: string, mode: 'mortgage' | 'full') => { ok: boolean; reason?: string };
+  prepayPropertyLoan: (amount: number) => { ok: boolean; reason?: string };
+  buyVehicle: (vehicleId: string) => { ok: boolean; reason?: string };
+  investInProduct: (productId: string, amount: number) => { ok: boolean; reason?: string };
+  redeemInvestmentProduct: (productId: string, ratio: number) => { ok: boolean; reason?: string };
+  bookTravel: (travelId: string) => { ok: boolean; reason?: string };
+  buyLifestyleItem: (lifestyleId: string) => { ok: boolean; reason?: string };
 
   // Jobs & Labor Rights
   acceptInterviewOffer: (job: JobListing, salary: number) => void;
@@ -737,6 +773,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   signLease: (house, agreedRent, discoveredDefectIds, repairedDefectIds) => {
     const s = get();
+    if (s.game.ownedProperty) {
+      return {
+        ok: false,
+        reason: `你已拥有「${s.game.ownedProperty.title}」，无需再租房；如需换大房子可去「置业·享乐」置换升级！`,
+      };
+    }
     const ctx = {
       day: s.game.day,
       year: s.game.year,
@@ -805,11 +847,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   buyFurniture: (furnitureId) => {
     const s = get();
-    if (!s.game.lease) {
-      return { ok: false, reason: '还没有稳定租房，买了家具没地方摆哦，先去租房吧！' };
+    const activeHomeFurnIds = s.game.ownedProperty?.furnitureIds ?? s.game.lease?.furnitureIds;
+    if (!s.game.lease && !s.game.ownedProperty) {
+      return { ok: false, reason: '还没有稳定居所，买了家具没地方摆哦，先去租房或买房吧！' };
     }
-    if (s.game.lease.furnitureIds.includes(furnitureId)) {
-      return { ok: false, reason: '这件家具已经布置在房间里啦～' };
+    if (activeHomeFurnIds?.includes(furnitureId)) {
+      return { ok: false, reason: '这件家具已经布置在家里啦～' };
     }
     const item = FURNITURE_CATALOG.find((f) => f.id === furnitureId);
     if (!item) return { ok: false, reason: '未找到家具信息' };
@@ -835,11 +878,20 @@ export const useGameStore = create<GameStore>((set, get) => ({
       ...s.game,
       accounts: tx.accounts,
       ledger: tx.ledger,
-      lease: {
-        ...s.game.lease,
-        comfortBonus: s.game.lease.comfortBonus + item.comfortBonus,
-        furnitureIds: [...s.game.lease.furnitureIds, furnitureId],
-      },
+      lease: s.game.lease
+        ? {
+            ...s.game.lease,
+            comfortBonus: s.game.lease.comfortBonus + item.comfortBonus,
+            furnitureIds: [...s.game.lease.furnitureIds, furnitureId],
+          }
+        : null,
+      ownedProperty: s.game.ownedProperty
+        ? {
+            ...s.game.ownedProperty,
+            comfortBonus: s.game.ownedProperty.comfortBonus + item.comfortBonus,
+            furnitureIds: [...s.game.ownedProperty.furnitureIds, furnitureId],
+          }
+        : null,
       stats: applyStatsDelta(s.game.stats, { mood: +10, stress: -6 }),
       inventory: [
         ...s.game.inventory,
@@ -855,7 +907,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       ],
     };
     persist(next);
-    set({ game: next, toast: `已布置「${item.name}」，出租屋更温馨啦（舒适度 +${item.comfortBonus}）！` });
+    set({ game: next, toast: `已布置「${item.name}」，家里更温馨啦（舒适度 +${item.comfortBonus}）！` });
     return { ok: true };
   },
 
@@ -901,6 +953,77 @@ export const useGameStore = create<GameStore>((set, get) => ({
       game: next,
       toast: `${res.diyDiscounted ? '🛠️ DIY 改造完成' : '🔧 修缮完成'}「${defect.label}」，舒适度 +${res.comfortGain}${lvTip}`,
     });
+    return { ok: true };
+  },
+
+  buyProperty: (propertyId, mode) => {
+    const s = get();
+    const def = PROPERTY_CATALOG.find((p) => p.id === propertyId);
+    if (!def) return { ok: false, reason: '未找到房产信息' };
+    const res = purchaseProperty({ state: s.game, def, mode });
+    if (!res.ok) return { ok: false, reason: res.reason };
+    persist(res.state);
+    set({ game: res.state, toast: res.message ?? '置业成功！' });
+    return { ok: true };
+  },
+
+  prepayPropertyLoan: (amount) => {
+    const s = get();
+    const res = prepayMortgage(s.game, amount);
+    if (!res.ok) return { ok: false, reason: res.reason };
+    persist(res.state);
+    set({ game: res.state, toast: res.message ?? '提前还贷成功！' });
+    return { ok: true };
+  },
+
+  buyVehicle: (vehicleId) => {
+    const s = get();
+    const def = VEHICLE_CATALOG.find((v) => v.id === vehicleId);
+    if (!def) return { ok: false, reason: '未找到车辆信息' };
+    const res = purchaseVehicle(s.game, def);
+    if (!res.ok) return { ok: false, reason: res.reason };
+    persist(res.state);
+    set({ game: res.state, toast: res.message ?? '提车大吉！' });
+    return { ok: true };
+  },
+
+  investInProduct: (productId, amount) => {
+    const s = get();
+    const res = buyInvestment(s.game, productId, amount);
+    if (!res.ok) return { ok: false, reason: res.reason };
+    persist(res.state);
+    set({ game: res.state, toast: res.message ?? '申购成功！' });
+    return { ok: true };
+  },
+
+  redeemInvestmentProduct: (productId, ratio) => {
+    const s = get();
+    const res = redeemInvestment(s.game, productId, ratio);
+    if (!res.ok) return { ok: false, reason: res.reason };
+    persist(res.state);
+    set({ game: res.state, toast: res.message ?? '赎回成功！' });
+    return { ok: true };
+  },
+
+  bookTravel: (travelId) => {
+    const s = get();
+    const pkg = TRAVEL_PACKAGES.find((t) => t.id === travelId);
+    if (!pkg) return { ok: false, reason: '未找到旅游线路' };
+    const res = bookTravelPackage(s.game, pkg);
+    if (!res.ok) return { ok: false, reason: res.reason };
+    persist(res.state);
+    set({ game: res.state, toast: res.message ?? '旅途愉快！' });
+    return { ok: true };
+  },
+
+  buyLifestyleItem: (lifestyleId) => {
+    const s = get();
+    const item = LIFESTYLE_UPGRADES.find((l) => l.id === lifestyleId);
+    if (!item) return { ok: false, reason: '未找到品质项目' };
+    const res = buyLifestyleUpgrade(s.game, item);
+    if (!res.ok) return { ok: false, reason: res.reason };
+    persist(res.state);
+    set({ game: res.state, toast: res.message ?? '升级成功！' });
     return { ok: true };
   },
 
@@ -1278,11 +1401,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   adoptPet: (species, name) => {
     const s = get();
-    if (!s.game.lease) {
-      return { ok: false, message: '需要先签下稳定租房合约才能领养宠物哦！' };
+    if (!s.game.lease && !s.game.ownedProperty) {
+      return { ok: false, message: '需要先租房或买房安家，才能接毛孩子回家哦！' };
     }
-    if (!s.game.lease.petsAllowed) {
-      return { ok: false, message: `当前租住的「${s.game.lease.houseTitle}」房东不允许养宠物，可在「安居家」换一套宠物友好房源。` };
+    if (!s.game.ownedProperty && s.game.lease && !s.game.lease.petsAllowed) {
+      return { ok: false, message: `当前租住的「${s.game.lease.houseTitle}」房东不允许养宠物，可在「安居家」换一套宠物友好房源，或购买属于自己的房子。` };
     }
     if (s.game.pet.adopted) {
       return { ok: false, message: `你已经领养了「${s.game.pet.name}」啦！` };

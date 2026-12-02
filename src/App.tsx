@@ -18,6 +18,8 @@ import { JobsScreen } from './features/employment/JobsScreen';
 import { HousingScreen } from './features/housing/HousingScreen';
 import { FinanceScreen } from './features/economy/FinanceScreen';
 import { SkillsScreen } from './features/skills/SkillsScreen';
+import { WealthScreen } from './features/wealth/WealthScreen';
+import { computeTotalNetWorth } from './engine/economy';
 import {
   AlbumScreen,
   CityMapScreen,
@@ -83,6 +85,7 @@ export const App: React.FC = () => {
     { screen: 'jobs', label: '招聘通·求职', icon: './assets/icons/job.png' },
     { screen: 'housing', label: '安居家·看房', icon: './assets/icons/rent.png' },
     { screen: 'finance', label: '钱包·账本', icon: './assets/icons/finance.png' },
+    { screen: 'wealth', label: '置业·车·理财游', icon: './assets/icons/life.png' },
     { screen: 'skills', label: '技能成长', icon: './assets/icons/skill.png' },
     { screen: 'social', label: '社交圈', icon: './assets/icons/social.png', badge: unreadChats },
     { screen: 'phone', label: '手机桌面', icon: './assets/icons/phone.png' },
@@ -111,6 +114,8 @@ export const App: React.FC = () => {
         return <HousingScreen />;
       case 'finance':
         return <FinanceScreen />;
+      case 'wealth':
+        return <WealthScreen />;
       case 'skills':
         return <SkillsScreen />;
       case 'social':
@@ -226,12 +231,15 @@ export const App: React.FC = () => {
 
           <div className="cream-card-soft p-3 text-xs text-[#7A5943] space-y-1">
             <div className="font-black text-[#5A3E2B]">🌿 生活备忘</div>
-            <div>• 住宿：{game.lease ? game.lease.houseTitle : '暂住青旅'}</div>
+            <div>
+              • 住宿：{game.ownedProperty ? `🏡 ${game.ownedProperty.title}` : game.lease ? game.lease.houseTitle : '暂住青旅'}
+            </div>
             <div>
               • 工作：{game.job ? `${game.job.companyName} (¥${game.job.monthlySalary})` : '尚未入职'}
             </div>
+            {game.ownedVehicle && <div>• 座驾：🚗 {game.ownedVehicle.name}</div>}
             <div>• 储蓄：¥{game.accounts.savings.toLocaleString()}</div>
-            <div>• 公积金：¥{game.accounts.housingFund.toLocaleString()}</div>
+            <div>• 净资产：¥{computeTotalNetWorth(game).toLocaleString()}</div>
           </div>
         </aside>
 

@@ -3,10 +3,32 @@ import {
   AccountType,
   CityConfig,
   ExpenseCategory,
+  GameState,
   IncomeCategory,
   LedgerEntry,
   TaxRecord,
 } from './types';
+
+export function computePortfolioValue(state: Pick<GameState, 'investments'>): number {
+  return roundMoney(
+    Object.values(state.investments ?? {}).reduce((sum, h) => sum + (h?.currentValue ?? 0), 0)
+  );
+}
+
+export function computeTotalNetWorth(state: GameState): number {
+  const investVal = computePortfolioValue(state);
+  const loanDebt = state.ownedProperty?.loanRemaining ?? 0;
+  return Math.round(
+    state.accounts.cash +
+      state.accounts.savings +
+      state.accounts.housingFund +
+      state.accounts.housingDeposit +
+      state.accounts.assetsValue +
+      investVal -
+      state.accounts.creditDebt -
+      loanDebt
+  );
+}
 
 export interface LedgerContext {
   day: number;
@@ -326,22 +348,25 @@ export function summarizeMonthLedger(
     food: 0,
     commute: 0,
     shopping: 0,
+    wealth: 0,
     other: 0,
   };
 
   for (const e of monthEntries) {
     if (e.type === 'income' && e.account !== 'housingFund') {
       totalIncome += e.amount;
-    } else if (e.type === 'expense') {
+    } else if (e.type === 'expense' && e.account !== 'housingFund') {
       totalExpense += e.amount;
-      if (e.category === 'rent' || e.category === 'utilities' || e.category === 'deposit') {
+      if (e.category === 'rent' || e.category === 'utilities' || e.category === 'deposit' || e.category === 'repair') {
         groups.housing += e.amount;
       } else if (e.category === 'food') {
         groups.food += e.amount;
       } else if (e.category === 'commute') {
         groups.commute += e.amount;
-      } else if (e.category === 'shopping' || e.category === 'pet') {
+      } else if (e.category === 'shopping' || e.category === 'pet' || e.category === 'travel') {
         groups.shopping += e.amount;
+      } else if (e.category === 'investment' || e.category === 'asset_purchase' || e.category === 'loan') {
+        groups.wealth += e.amount;
       } else {
         groups.other += e.amount;
       }
@@ -350,10 +375,11 @@ export function summarizeMonthLedger(
 
   const totalSafe = totalExpense > 0 ? totalExpense : 1;
   const meta: { key: keyof typeof groups; label: string; color: string }[] = [
-    { key: 'housing', label: '房租水电', color: '#FF9494' },
+    { key: 'housing', label: '房租修缮', color: '#FF9494' },
     { key: 'food', label: '餐饮美食', color: '#FFE184' },
     { key: 'commute', label: '交通出行', color: '#94D3A2' },
-    { key: 'shopping', label: '购物生活', color: '#C8E7FF' },
+    { key: 'shopping', label: '消费旅享', color: '#C8E7FF' },
+    { key: 'wealth', label: '置业理财', color: '#FFB899' },
     { key: 'other', label: '其他支出', color: '#D5C7FF' },
   ];
 

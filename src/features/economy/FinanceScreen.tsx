@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { summarizeMonthLedger } from '../../engine/economy';
+import { computePortfolioValue, computeTotalNetWorth, summarizeMonthLedger } from '../../engine/economy';
 import { useGameStore } from '../../store/gameStore';
 
 export const FinanceScreen: React.FC = () => {
-  const { game, transferSavings, repayCredit, setMonthlyBudget } = useGameStore();
+  const { game, transferSavings, repayCredit, setMonthlyBudget, setActiveScreen } = useGameStore();
   const [selectedMonth, setSelectedMonth] = useState<{ year: number; month: number }>({
     year: game.year,
     month: game.month,
@@ -151,8 +151,8 @@ export const FinanceScreen: React.FC = () => {
             },
             { label: '公积金账户', val: `¥${game.accounts.housingFund.toLocaleString()}`, bg: '#E8F3FF' },
             {
-              label: '押金与资产',
-              val: `¥${(game.accounts.housingDeposit + game.accounts.assetsValue).toLocaleString()}`,
+              label: '理财与资产',
+              val: `¥${Math.round(game.accounts.housingDeposit + game.accounts.assetsValue + computePortfolioValue(game)).toLocaleString()}`,
               bg: '#F2ECFF',
             },
           ].map((acc) => (
@@ -165,6 +165,25 @@ export const FinanceScreen: React.FC = () => {
               <div className="text-sm font-black text-[#5A3E2B] num-tabular mt-0.5">{acc.val}</div>
             </div>
           ))}
+        </div>
+
+        {/* Wealth / Consumption Shortcut Banner */}
+        <div className="p-3 rounded-2xl bg-[#FFF6E5] border-2 border-[#DFBF9F] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div>
+            <span className="font-black text-[#5A3E2B]">
+              💎 当前总净资产：¥{computeTotalNetWorth(game).toLocaleString()}
+            </span>
+            <span className="text-[#7A5943] ml-2">
+              {game.ownedProperty ? `已购房（余贷 ¥${game.ownedProperty.loanRemaining.toLocaleString()}）` : '暂无自有房产'}
+              {game.ownedVehicle ? ` · 已购车（${game.ownedVehicle.name}）` : ''}
+            </span>
+          </div>
+          <button
+            onClick={() => setActiveScreen('wealth')}
+            className="cream-btn px-3 py-1.5 bg-[#FFE184] text-[#5A3E2B] text-xs font-black"
+          >
+            🏠 买房 · 🚗 买车 · 📈 理财 · ✈️ 旅游 →
+          </button>
         </div>
 
         {/* Interactive Transfers, Credit Repayment & Budget Controls */}

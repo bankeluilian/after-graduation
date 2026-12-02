@@ -18,11 +18,13 @@ export const HomeScreen: React.FC = () => {
     ? HOUSE_LISTINGS.find((h) => h.id === game.lease!.houseId)
     : undefined;
   const roomBackdrop =
+    game.ownedProperty?.sceneImage ??
     leasedHouse?.sceneImage ??
     (game.lease ? './assets/scenes/rental_cozy.png' : './assets/scenes/room_thumb.png');
-  const comfortTier = game.lease ? getRoomComfortTier(game.lease.comfortBonus) : null;
+  const activeComfortBonus = game.ownedProperty?.comfortBonus ?? game.lease?.comfortBonus;
+  const comfortTier = activeComfortBonus !== undefined ? getRoomComfortTier(activeComfortBonus) : null;
 
-  const furnitureBadges = (game.lease?.furnitureIds ?? [])
+  const furnitureBadges = (game.ownedProperty?.furnitureIds ?? game.lease?.furnitureIds ?? [])
     .map((id) => FURNITURE_CATALOG.find((f) => f.id === id))
     .filter(Boolean);
 
@@ -40,6 +42,7 @@ export const HomeScreen: React.FC = () => {
           {/* Top-left floating quick rail matching mockup */}
           <div className="absolute left-2.5 top-2.5 flex flex-col gap-1.5">
             {[
+              { screen: 'wealth' as const, icon: './assets/icons/life.png', label: '置业游' },
               { screen: 'secondhand' as const, icon: './assets/icons/shop.png', label: '背包' },
               { screen: 'skills' as const, icon: './assets/icons/skill.png', label: '技能' },
               { screen: 'social' as const, icon: './assets/icons/social.png', label: '人际' },
@@ -60,18 +63,30 @@ export const HomeScreen: React.FC = () => {
           {/* Top-right room status badge */}
           <div className="absolute right-2.5 top-2.5 flex flex-col items-end gap-1.5">
             <button
-              onClick={() => setActiveScreen('housing')}
+              onClick={() => setActiveScreen(game.ownedProperty ? 'wealth' : 'housing')}
               className="px-3 py-1 rounded-full bg-[#FFFDF9]/92 border-[1.5px] border-[#8A6852] text-xs font-extrabold text-[#5A3E2B] hover:scale-105 transition-transform cursor-pointer"
             >
-              {game.lease ? `🏠 ${game.lease.houseTitle}` : '🛏️ 过渡青年旅舍'}
+              {game.ownedProperty
+                ? `🏡 自有 · ${game.ownedProperty.title}`
+                : game.lease
+                ? `🏠 ${game.lease.houseTitle}`
+                : '🛏️ 过渡青年旅舍'}
             </button>
-            {comfortTier && game.lease && (
+            {comfortTier && activeComfortBonus !== undefined && (
               <span
                 style={{ backgroundColor: comfortTier.badgeBg }}
                 className="px-2.5 py-0.5 rounded-full border border-[#8A6852] text-[11px] font-extrabold text-[#5A3E2B]"
               >
-                {comfortTier.emoji} {comfortTier.label} · 舒适+{game.lease.comfortBonus}
+                {comfortTier.emoji} {comfortTier.label} · 舒适+{activeComfortBonus}
               </span>
+            )}
+            {game.ownedVehicle && (
+              <button
+                onClick={() => setActiveScreen('wealth')}
+                className="px-2.5 py-0.5 rounded-full bg-[#E5F6E8]/95 border border-[#4D9B5F] text-[11px] font-extrabold text-[#26412B] cursor-pointer hover:scale-105 transition-transform"
+              >
+                🚗 {game.ownedVehicle.name}
+              </button>
             )}
             {theme && (
               <span className="px-2.5 py-0.5 rounded-full bg-[#FFE184]/95 border border-[#8A6852] text-[11px] font-bold text-[#5A3E2B]">
@@ -172,12 +187,20 @@ export const HomeScreen: React.FC = () => {
             </div>
           </button>
           <button
-            onClick={() => setActiveScreen('housing')}
+            onClick={() => setActiveScreen(game.ownedProperty ? 'wealth' : 'housing')}
             className="cream-card-soft py-2 px-1.5 hover:bg-[#FFEED8] transition cursor-pointer"
           >
-            <div className="text-[11px] text-[#8A6852] font-bold whitespace-nowrap">居住周期</div>
+            <div className="text-[11px] text-[#8A6852] font-bold whitespace-nowrap">
+              {game.ownedProperty ? '自有产权' : '居住周期'}
+            </div>
             <div className="text-sm font-black text-[#5A3E2B] num-tabular whitespace-nowrap">
-              {game.lease ? `剩 ${game.lease.daysUntilDue} 天` : '未签约租房'}
+              {game.ownedProperty
+                ? game.ownedProperty.loanRemaining > 0
+                  ? `余贷 ¥${Math.round(game.ownedProperty.loanRemaining / 1000)}k`
+                  : '全款自有 🏡'
+                : game.lease
+                ? `剩 ${game.lease.daysUntilDue} 天`
+                : '未签约租房'}
             </div>
           </button>
         </div>
