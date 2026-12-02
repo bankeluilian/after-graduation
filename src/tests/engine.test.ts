@@ -45,7 +45,17 @@ import {
   repairLeasedDefect,
   signLeaseContract,
 } from '../engine/housing';
-import { evaluateInterviewPerformance, evaluateResumeMatch, negotiateJobOffer, resolveLaborDispute, createActiveJob } from '../engine/employment';
+import {
+  createActiveJob,
+  evaluateInterviewPerformance,
+  evaluatePromotionRequest,
+  evaluateResumeMatch,
+  negotiateJobOffer,
+  resolveLaborDispute,
+} from '../engine/employment';
+import { rollDailyEvent } from '../engine/events';
+import { LIFE_QUESTS } from '../content/quests';
+import { useGameStore } from '../store/gameStore';
 import { canScheduleActionInSlot, executeSlotAction } from '../engine/actions';
 import { resolvePlanForDay, runBatchDays, settleEndOfDay } from '../engine/settlement';
 import { advanceCalendar, rollCityWeather } from '../engine/clock';
@@ -570,5 +580,68 @@ describe('After Graduation Deterministic Simulation Engine', () => {
     const upgraded = buyLifestyleUpgrade(s, filial);
     expect(upgraded.ok).toBe(true);
     expect(upgraded.state.achievements).toContain('反哺之家');
+  });
+
+  it('supports career promotions, life quests, partner rent-splitting, lucky capsules, year-end bonus, and city relocation', () => {
+    // 1. Career promotion check & approval
+    const baseJob = createActiveJob(JOB_LISTINGS[0], 10000, 1);
+    expect(evaluatePromotionRequest(baseJob, 1, 5).approved).toBe(false); // too soon
+    const perfJob = { ...baseJob, performance: 86 };
+    const promo = evaluatePromotionRequest(perfJob, 2, 16);
+    expect(promo.approved).toBe(true);
+    expect(promo.nextJob.monthlySalary).toBeGreaterThan(10000);
+    expect(promo.nextJob.title).toContain('资深·');
+
+    // 2. Year-end bonus triggers in late December
+    const decState = createInitialGameState(1225);
+    decState.month = 12;
+    decState.dayOfMonth = 26;
+    decState.job = promo.nextJob;
+    const yrEnd = rollDailyEvent(decState);
+    expect(yrEnd.event?.id).toBe('year_end_bonus');
+
+    // 3. Partner cohabitation 35% monthly rent split + daily capsule limit + city relocation
+    const store = useGameStore.getState();
+    store.startNewGame();
+    const house = HOUSE_LISTINGS.find((h) => h.id === 'hz_yunqi_studio')!;
+    useGameStore.setState((prev) => ({
+      game: {
+        ...prev.game,
+        phase: 'playing',
+        accounts: { ...prev.game.accounts, cash: 25000 },
+        npcs: {
+          ...prev.game.npcs,
+          roommate_sunny: { ...prev.game.npcs.roommate_sunny, affinity: 80, met: true, stage: '恋人' },
+        },
+      },
+    }));
+
+    expect(useGameStore.getState().signLease(house, 2000, [], []).ok).toBe(true);
+    const questFirst = LIFE_QUESTS.find((q) => q.id === 'q_first_lease')!;
+    expect(questFirst.isCompleted(useGameStore.getState().game)).toBe(true);
+    const qClaim = useGameStore.getState().claimLifeQuest('q_first_lease');
+    expect(qClaim.ok).toBe(true);
+    expect(useGameStore.getState().claimLifeQuest('q_first_lease').ok).toBe(false);
+
+    expect(useGameStore.getState().invitePartnerCoLive('roommate_sunny').ok).toBe(true);
+    // Simulate rent due day with partner cohabitation -> pays 65% of ¥2000 = ¥1300
+    let rentState = { ...useGameStore.getState().game };
+    rentState.lease = { ...rentState.lease!, daysUntilDue: 1 };
+    const settledRent = settleEndOfDay(rentState, CITIES.hangzhou);
+    const rentEntry = settledRent.state.ledger.find((e) => e.category === 'rent');
+    expect(rentEntry?.amount).toBe(1300);
+
+    // 3 capsules allowed per day, 4th blocked
+    for (let i = 0; i < 3; i++) {
+      expect(useGameStore.getState().playCapsuleMachine().ok).toBe(true);
+    }
+    expect(useGameStore.getState().playCapsuleMachine().ok).toBe(false);
+
+    // Relocate to Shanghai: clears Hangzhou lease, refunds deposit cleanly
+    const reloc = useGameStore.getState().relocateToCity('shanghai');
+    expect(reloc.ok).toBe(true);
+    expect(useGameStore.getState().game.cityId).toBe('shanghai');
+    expect(useGameStore.getState().game.lease).toBeNull();
+    expect(useGameStore.getState().game.accounts.housingDeposit).toBe(0);
   });
 });

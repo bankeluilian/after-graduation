@@ -32,9 +32,10 @@ import {
   TRAVEL_PACKAGES,
   VEHICLE_CATALOG,
 } from '../content/wealth';
+import { CAPSULE_PRIZES, CapsulePrizeDef, LIFE_QUESTS } from '../content/quests';
 import { HOUSE_LISTINGS } from '../content/houses';
 import { JOB_LISTINGS } from '../content/jobs';
-import { createInitialChatMessages, createInitialNpcRelations } from '../content/npcs';
+import { createInitialChatMessages, createInitialNpcRelations, NPC_PROFILES } from '../content/npcs';
 import {
   applyTransaction,
   repayCreditCard,
@@ -43,10 +44,16 @@ import {
 } from '../engine/economy';
 import { calculatePackingSummary } from '../engine/packing';
 import { repairLeasedDefect, signLeaseContract } from '../engine/housing';
-import { createActiveJob, negotiateJobOffer, resolveLaborDispute } from '../engine/employment';
+import {
+  createActiveJob,
+  evaluatePromotionRequest,
+  negotiateJobOffer,
+  resolveLaborDispute,
+} from '../engine/employment';
 import { addSkillXp, applyStatsDelta, canScheduleActionInSlot, executeSlotAction } from '../engine/actions';
 import { resolvePlanForDay, runBatchDays, settleEndOfDay } from '../engine/settlement';
 import { resolveEventChoice } from '../engine/events';
+import { nextInt } from '../engine/rng';
 import {
   bookTravelPackage,
   buyInvestment,
@@ -207,6 +214,12 @@ export function createInitialGameState(seed = 20260701): GameState {
     marketIndex: 1000,
     purchasedLifestyleIds: [],
     travelCount: 0,
+    claimedQuestIds: [],
+    partnerNpcId: null,
+    collectedCapsules: [],
+    capsulePlaysToday: 0,
+    capsuleLastDay: 1,
+    soloStudioActive: false,
   };
 }
 
@@ -296,6 +309,8 @@ interface GameStore {
   };
   resignCurrentJob: () => void;
   fileLaborDispute: (method: '协商' | '投诉' | '仲裁') => string;
+  requestPromotion: () => { ok: boolean; message: string };
+  startSoloStudio: () => { ok: boolean; message: string };
 
   // Economy & Shopping
   transferSavings: (direction: 'to_savings' | 'to_cash', amount: number) => void;
@@ -304,12 +319,19 @@ interface GameStore {
   withdrawHousingFund: () => { ok: boolean; message: string };
   buyMallItem: (mallId: string) => { ok: boolean; message: string };
   sellPackedOrInventoryItem: (itemId: string) => void;
+  playCapsuleMachine: () => { ok: boolean; message: string; prize?: CapsulePrizeDef };
 
   // Social & Pets
   replyToChat: (msgId: string, choiceId: string) => void;
   chatWithNpc: (npcId: string) => string;
   goOnDateOrHangout: (npcId: string) => { ok: boolean; message: string };
+  sendNpcGift: (npcId: string, tier: 'snack' | 'luxury') => { ok: boolean; message: string };
+  invitePartnerCoLive: (npcId: string) => { ok: boolean; message: string };
   adoptPet: (species: 'cat' | 'dog', name: string) => { ok: boolean; message: string };
+
+  // Quests & Relocation
+  claimLifeQuest: (questId: string) => { ok: boolean; message: string };
+  relocateToCity: (targetCityId: CityId) => { ok: boolean; message: string };
 
   // Events
   resolvePendingEvent: (choice: GameEventChoice) => string;
@@ -773,10 +795,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   signLease: (house, agreedRent, discoveredDefectIds, repairedDefectIds) => {
     const s = get();
-    if (s.game.ownedProperty) {
+    if (s.game.ownedProperty && s.game.ownedProperty.cityId === s.game.cityId) {
       return {
         ok: false,
-        reason: `你已拥有「${s.game.ownedProperty.title}」，无需再租房；如需换大房子可去「置业·享乐」置换升级！`,
+        reason: `你在本城已拥有「${s.game.ownedProperty.title}」，无需再租房；如需换大房子可去「置业·享乐」置换升级！`,
       };
     }
     const ctx = {
@@ -1457,6 +1479,349 @@ export const useGameStore = create<GameStore>((set, get) => ({
     persist(next);
     set({ game: next, toast: `领养成功！「${next.pet.name}」以后就在你的出租屋陪你啦～` });
     return { ok: true, message: '领养成功！' };
+  },
+
+  claimLifeQuest: (questId) => {
+    const s = get();
+    if (s.game.claimedQuestIds.includes(questId)) {
+      return { ok: false, message: '这个人生阶段奖励已经领取过啦～' };
+    }
+    const q = LIFE_QUESTS.find((item) => item.id === questId);
+    if (!q || !q.isCompleted(s.game)) {
+      return { ok: false, message: '尚未达成该目标条件，继续加油！' };
+    }
+    const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+    const tx = applyTransaction(s.game.accounts, s.game.ledger, ctx, {
+      account: 'cash',
+      type: 'income',
+      category: 'bonus',
+      amount: q.rewardCash,
+      title: `人生目标奖励：${q.title}`,
+    });
+    const next: GameState = {
+      ...s.game,
+      accounts: tx.accounts,
+      ledger: tx.ledger,
+      claimedQuestIds: [...s.game.claimedQuestIds, questId],
+      stats: applyStatsDelta(s.game.stats, { mood: q.rewardMood }),
+    };
+    persist(next);
+    const message = `目标「${q.title}」达成！领取 ${q.rewardText}！`;
+    set({ game: next, toast: message });
+    return { ok: true, message };
+  },
+
+  requestPromotion: () => {
+    const s = get();
+    if (!s.game.job) {
+      return { ok: false, message: '需先正式入职才能申请加薪与晋升哦！' };
+    }
+    const res = evaluatePromotionRequest(s.game.job, s.game.skills.career.level, s.game.day);
+    if (!res.approved) {
+      set({ toast: res.reason });
+      return { ok: false, message: res.reason };
+    }
+    const nextAchievements = s.game.achievements.includes('升职加薪')
+      ? s.game.achievements
+      : [...s.game.achievements, '升职加薪'];
+    const next: GameState = {
+      ...s.game,
+      job: res.nextJob,
+      stats: applyStatsDelta(s.game.stats, { mood: +18, stress: -10 }),
+      achievements: nextAchievements,
+    };
+    persist(next);
+    set({ game: next, toast: res.reason });
+    return { ok: true, message: res.reason };
+  },
+
+  startSoloStudio: () => {
+    const s = get();
+    if (s.game.soloStudioActive) {
+      return { ok: false, message: '个人创意工作室已经红火营业中啦！' };
+    }
+    const qualified =
+      s.game.sideHustle.followers >= 600 || s.game.sideHustle.freelanceDone >= 5;
+    if (!qualified) {
+      return {
+        ok: false,
+        message: '还需积累人气：自媒体粉丝达到 600 或自由职业完成 5 单即可申请注册工作室！',
+      };
+    }
+    const startupCost = 12000;
+    if (s.game.accounts.cash + s.game.accounts.savings < startupCost) {
+      return { ok: false, message: `创办个人创意工作室需要起步设备与注册金 ¥${startupCost.toLocaleString()}` };
+    }
+    const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+    const tx = applyTransaction(s.game.accounts, s.game.ledger, ctx, {
+      account: 'cash',
+      type: 'expense',
+      category: 'asset_purchase',
+      amount: startupCost,
+      title: '创办个人数字创意工作室',
+      allowCreditFallback: false,
+    });
+    tx.accounts.assetsValue = roundMoney(tx.accounts.assetsValue + 10000);
+    const nextAchievements = s.game.achievements.includes('主理人创业')
+      ? s.game.achievements
+      : [...s.game.achievements, '主理人创业'];
+    const next: GameState = {
+      ...s.game,
+      accounts: tx.accounts,
+      ledger: tx.ledger,
+      soloStudioActive: true,
+      stats: applyStatsDelta(s.game.stats, { mood: +22, stress: -12 }),
+      achievements: nextAchievements,
+      album: [
+        {
+          id: `studio_${s.game.day}`,
+          day: s.game.day,
+          dateLabel: formatDateLabel(s.game.year, s.game.month, s.game.dayOfMonth, s.game.weekdayIndex),
+          title: '工作室挂牌开业大吉！',
+          caption: '从一个人剪视频接单到拥有自己的创意品牌，每月都会有稳定项目分红啦！',
+          category: '职场',
+          image: './assets/scenes/city_thumb.png',
+        },
+        ...s.game.album,
+      ],
+    };
+    persist(next);
+    const msg = '恭喜成立「个人数字创意工作室」！每月 1 号将结算稳定项目分红！';
+    set({ game: next, toast: msg });
+    return { ok: true, message: msg };
+  },
+
+  sendNpcGift: (npcId, tier) => {
+    const s = get();
+    const profile = NPC_PROFILES[npcId];
+    const rel = s.game.npcs[npcId];
+    if (!profile || !rel) return { ok: false, message: '未找到该联系人' };
+    const cost = tier === 'luxury' ? 188 : 58;
+    const affGain = tier === 'luxury' ? 18 : 8;
+    const moodGain = tier === 'luxury' ? 12 : 6;
+    if (s.game.accounts.cash + s.game.accounts.savings < cost) {
+      return { ok: false, message: `赠送礼物需要资金 ¥${cost}` };
+    }
+    const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+    const tx = applyTransaction(s.game.accounts, s.game.ledger, ctx, {
+      account: 'cash',
+      type: 'expense',
+      category: 'social',
+      amount: cost,
+      title: `送礼物给${profile.name.split('（')[0]}（${tier === 'luxury' ? '鲜花香薰礼盒' : '暖心甜品奶茶'}）`,
+    });
+    const nextAff = Math.min(100, rel.affinity + affGain);
+    const nextStage =
+      nextAff >= 80 && profile.canDate
+        ? '恋人'
+        : nextAff >= 60
+        ? '挚友'
+        : nextAff >= 32
+        ? '熟络'
+        : '初识';
+    const next: GameState = {
+      ...s.game,
+      accounts: tx.accounts,
+      ledger: tx.ledger,
+      npcs: {
+        ...s.game.npcs,
+        [npcId]: {
+          ...rel,
+          met: true,
+          affinity: nextAff,
+          stage: nextStage,
+          lastChatDay: s.game.day,
+        },
+      },
+      stats: applyStatsDelta(s.game.stats, { mood: moodGain, stress: -6 }),
+    };
+    persist(next);
+    const msg = `${profile.name.split('（')[0]}收到礼物超开心！好感升至 ${nextAff}（${nextStage}）`;
+    set({ game: next, toast: msg });
+    return { ok: true, message: msg };
+  },
+
+  invitePartnerCoLive: (npcId) => {
+    const s = get();
+    const profile = NPC_PROFILES[npcId];
+    const rel = s.game.npcs[npcId];
+    if (!profile || !rel || !profile.canDate) {
+      return { ok: false, message: '暂不支持向该朋友发起同居邀约' };
+    }
+    if (rel.affinity < 75) {
+      return { ok: false, message: `需先将好感度培养至 75+（当前 ${rel.affinity}）再告白同居哦～` };
+    }
+    if (!s.game.lease && !s.game.ownedProperty) {
+      return { ok: false, message: '需先租下一套稳定住房或购买房产再邀请同居哦！' };
+    }
+    if (s.game.partnerNpcId) {
+      return { ok: false, message: '家里已经有恋人一起幸福生活啦～' };
+    }
+    const shortName = profile.name.split('（')[0];
+    const nextAchievements = s.game.achievements.includes('浪漫双人行')
+      ? s.game.achievements
+      : [...s.game.achievements, '浪漫双人行'];
+    const next: GameState = {
+      ...s.game,
+      partnerNpcId: npcId,
+      npcs: {
+        ...s.game.npcs,
+        [npcId]: { ...rel, stage: '恋人', affinity: Math.max(85, rel.affinity) },
+      },
+      stats: applyStatsDelta(s.game.stats, { mood: +25, stress: -20 }),
+      achievements: nextAchievements,
+      album: [
+        {
+          id: `colive_${npcId}`,
+          day: s.game.day,
+          dateLabel: formatDateLabel(s.game.year, s.game.month, s.game.dayOfMonth, s.game.weekdayIndex),
+          title: `和${shortName}开启二人世界`,
+          caption: '牙刷摆成了一对，阳台上多了一排绿植，以后的下班回家都有热汤和晚安。',
+          category: '社交',
+          image: s.game.ownedProperty?.sceneImage ?? './assets/scenes/rental_cozy.png',
+        },
+        ...s.game.album,
+      ],
+    };
+    persist(next);
+    const msg = `${shortName}答应搬来和你一起住啦！今后帮你分担35%月租并每日陪伴回血！`;
+    set({ game: next, toast: msg });
+    return { ok: true, message: msg };
+  },
+
+  relocateToCity: (targetCityId) => {
+    const s = get();
+    if (s.game.cityId === targetCityId) {
+      return { ok: false, message: '你当前就已经生活在这座城市啦！' };
+    }
+    const hasCar = Boolean(
+      s.game.ownedVehicle && (s.game.ownedVehicle.id === 'veh_suv' || s.game.ownedVehicle.id === 'veh_coupe')
+    );
+    const ticketCost = hasCar ? 120 : 380;
+    if (s.game.accounts.cash + s.game.accounts.savings < ticketCost) {
+      return { ok: false, message: `跨城发展购票搬家需要 ¥${ticketCost}` };
+    }
+    const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+    let nextAcc = { ...s.game.accounts };
+    let nextLedger = [...s.game.ledger];
+
+    // Refund deposit of local rental if leaving
+    if (s.game.lease && s.game.lease.depositPaid > 0) {
+      const ref = s.game.lease.depositPaid;
+      nextAcc.housingDeposit = Math.max(0, roundMoney(nextAcc.housingDeposit - ref));
+      const refTx = applyTransaction(nextAcc, nextLedger, ctx, {
+        account: 'cash',
+        type: 'income',
+        category: 'deposit_refund',
+        amount: ref,
+        title: `跨城退租退还押金（${s.game.lease.houseTitle}）`,
+      });
+      nextAcc = refTx.accounts;
+      nextLedger = refTx.ledger;
+    }
+
+    const targetCity = CITIES[targetCityId];
+    const tickTx = applyTransaction(nextAcc, nextLedger, ctx, {
+      account: 'cash',
+      type: 'expense',
+      category: 'travel',
+      amount: ticketCost,
+      title: `跨城发展：${hasCar ? '高速自驾搬迁' : '高铁前往'}${targetCity.name}`,
+      allowCreditFallback: false,
+    });
+    const w = rollCityWeather(s.game.rngState, targetCity, s.game.month);
+    const next: GameState = {
+      ...s.game,
+      cityId: targetCityId,
+      weather: w.weather,
+      temperature: w.temperature,
+      rngState: w.nextState,
+      accounts: tickTx.accounts,
+      ledger: tickTx.ledger,
+      lease: null,
+      job: null, // local office job concluded cleanly on city relocation
+      stats: applyStatsDelta(s.game.stats, { mood: +14, energy: -10 }),
+    };
+    persist(next);
+    const msg = `欢迎来到「${targetCity.name}」开启新篇章！原城市租约已结算，可在新城市看房求职。`;
+    set({ game: next, activeScreen: 'home', toast: msg });
+    return { ok: true, message: msg };
+  },
+
+  playCapsuleMachine: () => {
+    const s = get();
+    const playsToday = s.game.capsuleLastDay === s.game.day ? s.game.capsulePlaysToday : 0;
+    if (playsToday >= 3) {
+      return { ok: false, message: '周叔笑着说：「今日 3 次扭蛋机会用完啦，明天再来碰碰运气！」' };
+    }
+    const cost = 38;
+    if (s.game.accounts.cash + s.game.accounts.savings < cost) {
+      return { ok: false, message: `扭蛋机每次需要 ¥${cost}` };
+    }
+    const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+    const payTx = applyTransaction(s.game.accounts, s.game.ledger, ctx, {
+      account: 'cash',
+      type: 'expense',
+      category: 'shopping',
+      amount: cost,
+      title: '街角奶油扭蛋机投币',
+    });
+
+    const { value: roll, nextState: s1 } = nextInt(s.game.rngState, 0, 99);
+    let prize: CapsulePrizeDef;
+    if (roll < 4) {
+      prize = CAPSULE_PRIZES.find((p) => p.id === 'cap_koi_jackpot')!;
+    } else {
+      const regular = CAPSULE_PRIZES.filter((p) => p.id !== 'cap_koi_jackpot');
+      prize = regular[roll % regular.length];
+    }
+
+    let nextAcc = payTx.accounts;
+    let nextLedger = payTx.ledger;
+    if (prize.cashReward > 0) {
+      const winTx = applyTransaction(nextAcc, nextLedger, ctx, {
+        account: 'cash',
+        type: 'income',
+        category: 'bonus',
+        amount: prize.cashReward,
+        title: `扭蛋惊喜回馈：${prize.name}`,
+      });
+      nextAcc = winTx.accounts;
+      nextLedger = winTx.ledger;
+    }
+    if (prize.assetsDelta > 0) {
+      nextAcc.assetsValue = roundMoney(nextAcc.assetsValue + prize.assetsDelta);
+    }
+
+    const nextCollected = s.game.collectedCapsules.includes(prize.id)
+      ? s.game.collectedCapsules
+      : [...s.game.collectedCapsules, prize.id];
+
+    let nextAchievements = [...s.game.achievements];
+    if (prize.id === 'cap_koi_jackpot' && !nextAchievements.includes('手气锦鲤')) {
+      nextAchievements.push('手气锦鲤');
+    }
+
+    const next: GameState = {
+      ...s.game,
+      rngState: s1,
+      accounts: nextAcc,
+      ledger: nextLedger,
+      collectedCapsules: nextCollected,
+      capsulePlaysToday: playsToday + 1,
+      capsuleLastDay: s.game.day,
+      achievements: nextAchievements,
+      stats: applyStatsDelta(s.game.stats, {
+        mood: prize.moodDelta,
+        stress: prize.stressDelta,
+        hunger: prize.hungerDelta,
+        energy: prize.energyDelta,
+      }),
+    };
+    persist(next);
+    const msg = `${prize.emoji} 扭出了【${prize.rarity}】「${prize.name}」！${prize.description}`;
+    set({ game: next, toast: msg });
+    return { ok: true, message: msg, prize };
   },
 
   resolvePendingEvent: (choice) => {

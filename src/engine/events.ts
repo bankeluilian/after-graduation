@@ -267,6 +267,228 @@ export function rollDailyEvent(state: GameState): {
     };
   }
 
+  // 7. Year-end company bonus in late December!
+  if (
+    state.month === 12 &&
+    state.dayOfMonth >= 25 &&
+    state.job !== null &&
+    !recent('year_end_bonus', 300)
+  ) {
+    const mult = 0.55 + state.job.performance / 130;
+    const bonusAmt = Math.round((state.job.monthlySalary * mult) / 100) * 100;
+    return {
+      nextRngState: rng,
+      event: {
+        id: 'year_end_bonus',
+        title: `年终捷报：${state.job.companyName} 年终奖发放通知！`,
+        category: '职场',
+        icon: './assets/icons/job.png',
+        description: `岁末年终，HR在企业微信发来好消息：根据你全年（绩效 ${state.job.performance}）的踏实表现，公司核发年终激励金 ¥${bonusAmt.toLocaleString()}！`,
+        choices: [
+          {
+            id: 'claim_bonus',
+            label: `开心收下 ¥${bonusAmt.toLocaleString()} 年终奖！`,
+            costHint: `+¥${bonusAmt.toLocaleString()} · 心情+25`,
+            cashDelta: bonusAmt,
+            statsDelta: { mood: +25, stress: -18 },
+            outcomeText: `银行卡短信响起那一刻，一年来的早起通勤都有了沉甸甸的回响！`,
+            albumTitle: '人生第一笔年终奖',
+            albumCaption: `收到 ${state.job.companyName} 的 ¥${bonusAmt.toLocaleString()} 年终奖金，举杯敬更勇敢的自己！`,
+          },
+        ],
+      },
+    };
+  }
+
+  // 8. Anti-scam intuition test (reward finance skill!)
+  const { value: roll6, nextState: s6 } = nextRandom(rng);
+  rng = s6;
+  if (state.day >= 8 && !recent('scam_defense', 35) && roll6 < 0.09) {
+    const finLv = state.skills.finance.level;
+    return {
+      nextRngState: rng,
+      event: {
+        id: 'scam_defense',
+        title: '突发来电：自称「公积金/快递客服理赔」？',
+        category: '生活',
+        icon: './assets/icons/finance.png',
+        description: '手机响起陌生虚拟号来电，对方精准报出你的名字，说你有一笔 ¥600 补贴误扣，需要点开短信链接输入验证码「配合退款」。',
+        choices: [
+          ...(finLv >= 2
+            ? [
+                {
+                  id: 'report_scam',
+                  label: '【理财直觉】果断挂断并在反诈中心App举报！',
+                  costHint: '+¥180 反诈表彰奖励 · 理财+15',
+                  cashDelta: 180,
+                  statsDelta: { mood: +10, stress: -5 },
+                  skillXp: { finance: 15, resilience: 10 },
+                  outcomeText: '社区正好在开展反诈科普，你的精准举报获得了反诈小礼金与点赞！',
+                },
+              ]
+            : []),
+          {
+            id: 'verify_official',
+            label: '挂断电话，打开官方政务平台或找周叔核实',
+            costHint: '安全过关 · 理财+18',
+            skillXp: { finance: 18 },
+            statsDelta: { mood: +6 },
+            outcomeText: '官方压根没有所谓退费链接，好险守住了自己的小金库！',
+          },
+          {
+            id: 'click_link',
+            label: '半信半疑，点进去看看怎么回事…',
+            costHint: '风险警告（可能亏损）',
+            cashDelta: -280,
+            statsDelta: { mood: -18, stress: +18 },
+            skillXp: { finance: 12 },
+            outcomeText: '刚授权小额免密就被划走 ¥280！立刻冻结银行卡及时止损，以后千万长个心眼！',
+          },
+        ],
+      },
+    };
+  }
+
+  // 9. Stray rainy-night kitten (can adopt right here if having a pet-ready home!)
+  const { value: roll7, nextState: s7 } = nextRandom(rng);
+  rng = s7;
+  const canHomePet = Boolean(state.ownedProperty || state.lease?.petsAllowed);
+  if (!state.pet.adopted && state.day >= 6 && !recent('stray_kitten', 28) && roll7 < 0.1) {
+    return {
+      nextRngState: rng,
+      event: {
+        id: 'stray_kitten',
+        title: '巷口雨棚下的小奶橘',
+        category: '生活',
+        icon: './assets/stickers/cat_peek.png',
+        description: '回家路上听见花坛传来细弱的喵喵声，一只干净娇小的流浪小橘猫蹭着你的裤脚直打呼噜。',
+        choices: [
+          ...(canHomePet
+            ? [
+                {
+                  id: 'adopt_now',
+                  label: '把它抱回家洗个温水澡正式领养！',
+                  costHint: '-¥120 疫苗驱虫 · 解锁宠物陪伴',
+                  cashDelta: -120,
+                  statsDelta: { mood: +24, stress: -18 },
+                  outcomeText: '给它取名「小橘」，擦干吹暖后的小家伙蜷在被窝旁呼噜睡着了，你在这个城市多了一个家人！',
+                },
+              ]
+            : []),
+          {
+            id: 'feed_snack',
+            label: '去便利店买根火腿肠和温水喂饱它',
+            costHint: '-¥16 · 心情+12',
+            cashDelta: -16,
+            statsDelta: { mood: +12, stress: -8 },
+            outcomeText: '小家伙吃得吧唧吧唧响，蹭完你的掌心钻进暖和的树洞睡了。',
+          },
+        ],
+      },
+    };
+  }
+
+  // 10. Landlord / neighbor auntie sharing ribs OR wrong mystery parcel
+  const { value: roll8, nextState: s8 } = nextRandom(rng);
+  rng = s8;
+  if (state.day >= 4 && !recent('neighbor_ribs', 22) && roll8 < 0.12) {
+    return {
+      nextRngState: rng,
+      event: {
+        id: 'neighbor_ribs',
+        title: '陈阿姨敲门端来一碗热汤排骨',
+        category: '情感',
+        icon: './assets/npcs/landlady.png',
+        description: '刚加完班回来，热心的房东陈阿姨笑眯眯端着瓷碗敲门：「今天炖了一锅玉米排骨汤，多出来了给你们年轻人补补身子！」',
+        choices: [
+          {
+            id: 'accept_soup',
+            label: '笑着收下道谢，明天顺路带点水果回礼',
+            statsDelta: { hunger: +28, health: +6, mood: +15, stress: -10 },
+            outcomeText: '一大碗飘着甜玉米香的排骨下肚，漂泊在外的孤独感瞬间被消融了一大半。',
+          },
+          {
+            id: 'share_fruit',
+            label: '正好买了晚市水果，切一盘和阿姨聊会天',
+            costHint: '-¥22 · 好感/心情飙升',
+            cashDelta: -22,
+            statsDelta: { hunger: +26, mood: +18, stress: -12 },
+            outcomeText: '阿姨直夸你懂事暖心，以后水电租房有什么事准第一个帮你照应！',
+          },
+        ],
+      },
+    };
+  }
+
+  // 11. Work late group-chat @everyone or weekend livehouse ticket
+  const { value: roll9, nextState: s9 } = nextRandom(rng);
+  rng = s9;
+  if (state.job && !recent('boss_night_msg', 24) && roll9 < 0.1) {
+    return {
+      nextRngState: rng,
+      event: {
+        id: 'boss_night_msg',
+        title: '晚上十点半工作群突然响了：老板发来一段语音',
+        category: '职场',
+        icon: './assets/npcs/colleague.png',
+        description: '工作群弹出老板消息：「@小夏 明天早会的PPT能再美化三页吗？辛苦哈，公司不会亏待能干的年轻人。」',
+        choices: [
+          {
+            id: 'polish_overnight',
+            label: '连夜赶改一小时提交，顺便截图留存加班记录',
+            costHint: '体力-14 · 职场+18 · 留存加班证据',
+            statsDelta: { energy: -14, stress: +10 },
+            skillXp: { career: 18 },
+            outcomeText: '老板回复「非常靠谱」，你还机智地顺手把深夜沟通记录归档进了证据夹。',
+          },
+          {
+            id: 'reply_tomorrow',
+            label: '礼貌回复：收到！明天一早八点半提前到工位改完给您',
+            costHint: '睡眠不受影响 · 韧性+14',
+            statsDelta: { mood: +6, stress: -4 },
+            skillXp: { resilience: 14 },
+            outcomeText: '既展现了负责态度，又稳稳守住了自己的夜间休息时间！',
+          },
+        ],
+      },
+    };
+  }
+
+  // 12. Weekend standup comedy / music festival invitation!
+  const { value: roll10, nextState: s10 } = nextRandom(rng);
+  rng = s10;
+  if (state.day >= 7 && !recent('livehouse_ticket', 26) && roll10 < 0.11) {
+    return {
+      nextRngState: rng,
+      event: {
+        id: 'livehouse_ticket',
+        title: '阿阳甩来一张周末脱口秀/Livehouse 前排门票',
+        category: '生活',
+        icon: './assets/npcs/roommate_sunny.png',
+        description: '「别老对着电脑攒钱不花啦！今晚江边有宝藏喜剧专场，还剩一张学生早鸟票 ¥98，来不来彻底大笑一场？」',
+        choices: [
+          {
+            id: 'go_show',
+            label: '冲！花 ¥98 买门票，今晚做一回快乐观众',
+            costHint: '-¥98 · 心情+24 · 压力-22',
+            cashDelta: -98,
+            statsDelta: { mood: +24, stress: -22, energy: -6 },
+            skillXp: { resilience: 16 },
+            outcomeText: '全程笑得前仰后合，台上段子说中打工人心声，散场吹着晚风感觉重获新生！',
+            albumTitle: '周末Livehouse大笑之夜',
+            albumCaption: '暂别工位焦虑，在热烈欢呼和吉他声里认真热爱当下！',
+          },
+          {
+            id: 'save_for_later',
+            label: '谢谢好意，今天想窝在家里喝热茶追剧省钱',
+            statsDelta: { energy: +10, mood: +6 },
+            outcomeText: '舒舒服服泡杯热茶早点躺平，钱包又稳稳守住了 ¥98。',
+          },
+        ],
+      },
+    };
+  }
+
   return { event: null, nextRngState: rng };
 }
 
@@ -324,6 +546,49 @@ export function resolveEventChoice(
     });
     next.accounts = res.accounts;
     next.ledger = res.ledger;
+  }
+
+  // Stray kitten instant adoption
+  if (eventId === 'stray_kitten' && choice.id === 'adopt_now' && !next.pet.adopted) {
+    next.pet = {
+      adopted: true,
+      name: '小橘',
+      species: 'cat',
+      hunger: 92,
+      hygiene: 95,
+      health: 96,
+      mood: 96,
+      intimacy: 45,
+      daysOwned: 1,
+    };
+    if (!next.achievements.includes('有猫有狗人生赢家')) {
+      next.achievements = [...next.achievements, '有猫有狗人生赢家'];
+    }
+    next.album = [
+      {
+        id: `photo_stray_${next.day}`,
+        day: next.day,
+        dateLabel: formatDateLabel(next.year, next.month, next.dayOfMonth, next.weekdayIndex),
+        title: '雨夜抱回来的「小橘」',
+        caption: '缘分就是下班路上的那声呼噜，洗香香吹干后从此一起在城市长大。',
+        category: '宠物',
+        image: './assets/stickers/cat_peek.png',
+      },
+      ...next.album,
+    ];
+  }
+
+  // Boss midnight voice overtime evidence archiving
+  if (eventId === 'boss_night_msg' && choice.id === 'polish_overnight' && next.job) {
+    const ev = next.job.evidenceCollected.includes('深夜加班沟通截图')
+      ? next.job.evidenceCollected
+      : [...next.job.evidenceCollected, '深夜加班沟通截图'];
+    next.job = {
+      ...next.job,
+      overtimeCount: next.job.overtimeCount + 1,
+      performance: Math.min(100, next.job.performance + 3),
+      evidenceCollected: ev,
+    };
   }
 
   if (choice.albumTitle) {

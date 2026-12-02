@@ -111,6 +111,12 @@ export function migrateSaveEnvelope(env: SaveEnvelope): SaveEnvelope {
       marketIndex: env.state.marketIndex ?? 1000,
       purchasedLifestyleIds: env.state.purchasedLifestyleIds ?? [],
       travelCount: env.state.travelCount ?? 0,
+      claimedQuestIds: env.state.claimedQuestIds ?? [],
+      partnerNpcId: env.state.partnerNpcId ?? null,
+      collectedCapsules: env.state.collectedCapsules ?? [],
+      capsulePlaysToday: env.state.capsulePlaysToday ?? 0,
+      capsuleLastDay: env.state.capsuleLastDay ?? 1,
+      soloStudioActive: env.state.soloStudioActive ?? false,
     },
   };
 }

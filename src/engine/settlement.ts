@@ -64,7 +64,8 @@ export function settleEndOfDay(state: GameState, city: CityConfig): DaySettlemen
     next.dayPlan.lateNight !== 'sleep_early' &&
     next.dayPlan.lateNight !== 'meditate_rest';
   if (didLateNightWork) sleepDelta -= 10;
-  if (next.ownedProperty) {
+  const livingInOwnedHome = next.ownedProperty !== null && next.ownedProperty.cityId === next.cityId;
+  if (livingInOwnedHome && next.ownedProperty) {
     sleepDelta += next.ownedProperty.comfortBonus;
   } else if (!next.lease) {
     sleepDelta -= 6; // youth hostel/temporary stay is noisier
@@ -79,7 +80,7 @@ export function settleEndOfDay(state: GameState, city: CityConfig): DaySettlemen
   // Winter cold protection check (owned home has central/floor heating comfort)
   const isCold = rolledWeather.temperature <= 6;
   const hasQuilt =
-    Boolean(next.ownedProperty) ||
+    livingInOwnedHome ||
     next.packedItems.includes('thick_quilt') ||
     next.lease?.furnitureIds.includes('ac');
   if (isCold && !hasQuilt) {
@@ -96,7 +97,8 @@ export function settleEndOfDay(state: GameState, city: CityConfig): DaySettlemen
     spaDailyHealth;
   const dailyMoodBonus =
     (next.ownedVehicle ? Math.min(5, Math.ceil(next.ownedVehicle.moodBonus / 2)) : 0) +
-    (next.ownedProperty ? 2 : 0);
+    (livingInOwnedHome ? 2 : 0) +
+    (next.partnerNpcId ? 3 : 0);
 
   next.stats = applyStatsDelta(next.stats, {
     sleepQuality: sleepQuality - next.stats.sleepQuality,
@@ -105,7 +107,7 @@ export function settleEndOfDay(state: GameState, city: CityConfig): DaySettlemen
     mood: dailyMoodBonus,
     hunger: -22,
     hygiene: -12,
-    stress: next.ownedProperty ? -6 : next.lease ? -4 : +2,
+    stress: (livingInOwnedHome ? -6 : next.lease ? -4 : +2) - (next.partnerNpcId ? 2 : 0),
   });
 
   // 2. Daily commute expense ONLY on workdays when employed (discounted or waived by own vehicle)
@@ -128,8 +130,8 @@ export function settleEndOfDay(state: GameState, city: CityConfig): DaySettlemen
     }
   }
 
-  // Temporary youth hostel / daily inn fee only when neither renting nor owning home
-  if (!next.lease && !next.ownedProperty) {
+  // Temporary youth hostel / daily inn fee only when neither renting nor living in own home
+  if (!next.lease && !livingInOwnedHome) {
     const hostelCost = Math.round(city.rentRange[0] / 25);
     const tx = applyTransaction(next.accounts, next.ledger, ctx, {
       account: 'cash',
@@ -166,16 +168,20 @@ export function settleEndOfDay(state: GameState, city: CityConfig): DaySettlemen
   if (next.lease) {
     const nextDue = next.lease.daysUntilDue - 1;
     if (nextDue <= 0) {
-      // Utility bill + monthly rent
+      // Utility bill + monthly rent (partner shares 35% of rent if living together!)
       const elecUsage = 95 + (rolledWeather.temperature >= 30 || rolledWeather.temperature <= 5 ? 60 : 0);
       const utilCost = Math.round(elecUsage * next.lease.elecRate + 6 * next.lease.waterRate + 60);
-      const totalDue = roundMoney(next.lease.monthlyRent + utilCost);
+      const effectiveRent = next.partnerNpcId
+        ? Math.round(next.lease.monthlyRent * 0.65)
+        : next.lease.monthlyRent;
+      const totalDue = roundMoney(effectiveRent + utilCost);
       const rentTx = applyTransaction(next.accounts, next.ledger, ctx, {
         account: 'cash',
         type: 'expense',
         category: 'rent',
-        amount: next.lease.monthlyRent,
+        amount: effectiveRent,
         title: `续交月租（${next.lease.houseTitle}）`,
+        note: next.partnerNpcId ? '伴侣分担35%房租' : undefined,
       });
       next.accounts = rentTx.accounts;
       next.ledger = rentTx.ledger;
@@ -192,7 +198,7 @@ export function settleEndOfDay(state: GameState, city: CityConfig): DaySettlemen
       next.ledger = utilTx.ledger;
 
       next.lease = { ...next.lease, daysUntilDue: 30 };
-      notices.push(`已自动缴纳本月房租 ¥${next.lease.monthlyRent} 及水电网 ¥${utilCost}（共 ¥${totalDue}）。`);
+      notices.push(`已自动缴纳本月房租 ¥${effectiveRent} 及水电网 ¥${utilCost}（共 ¥${totalDue}）。`);
     } else {
       next.lease = { ...next.lease, daysUntilDue: nextDue };
       if (nextDue === 3) {
@@ -363,6 +369,38 @@ export function settleEndOfDay(state: GameState, city: CityConfig): DaySettlemen
       });
       next.accounts = vehTx.accounts;
       next.ledger = vehTx.ledger;
+    }
+
+    // Monthly passive rent yield if owning property in a different city!
+    if (next.ownedProperty && next.ownedProperty.cityId !== next.cityId) {
+      const rentYield = Math.round(next.ownedProperty.totalPrice * 0.0045);
+      const yieldTx = applyTransaction(next.accounts, next.ledger, ctx, {
+        account: 'cash',
+        type: 'income',
+        category: 'property_income',
+        amount: rentYield,
+        title: `异地房产出租月租金（${next.ownedProperty.title}）`,
+      });
+      next.accounts = yieldTx.accounts;
+      next.ledger = yieldTx.ledger;
+      notices.push(`名下异地房产按月收租 +¥${rentYield.toLocaleString()}！`);
+    }
+
+    // Monthly solo studio creative dividend
+    if (next.soloStudioActive) {
+      const divAmt = Math.round(
+        1200 + next.sideHustle.followers * 0.65 + (next.skills.career.level - 1) * 280
+      );
+      const divTx = applyTransaction(next.accounts, next.ledger, ctx, {
+        account: 'cash',
+        type: 'income',
+        category: 'side_hustle',
+        amount: divAmt,
+        title: '个人创意工作室月度项目分红',
+      });
+      next.accounts = divTx.accounts;
+      next.ledger = divTx.ledger;
+      notices.push(`个人工作室本月接单分红到账 +¥${divAmt.toLocaleString()}！`);
     }
 
     // Archive previous calendar year's cumulative tax records on Jan 1 before accumulating new year

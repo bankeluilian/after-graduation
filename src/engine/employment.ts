@@ -173,6 +173,71 @@ export function createActiveJob(
     workDaysTotal: 0,
     overtimeCount: 0,
     evidenceCollected: ['电子劳动合同'],
+    promotionLevel: 0,
+    lastRaiseDay: hiredDay,
+  };
+}
+
+export interface PromotionResult {
+  approved: boolean;
+  reason: string;
+  nextJob: ActiveJob;
+  raiseAmount: number;
+}
+
+const PROMOTION_PREFIXES = ['', '资深·', '高级·', '团队负责·'];
+
+export function evaluatePromotionRequest(
+  job: ActiveJob,
+  careerSkillLevel: number,
+  currentDay: number
+): PromotionResult {
+  const curLv = job.promotionLevel ?? 0;
+  if (curLv >= 3) {
+    return {
+      approved: false,
+      reason: '你已是当前部门核心管理者（满级职级），继续冲业绩攒资历或考虑创办「一人工作室」吧！',
+      nextJob: job,
+      raiseAmount: 0,
+    };
+  }
+  const daysSince = currentDay - (job.lastRaiseDay ?? job.hiredDay);
+  if (daysSince < 12) {
+    return {
+      approved: false,
+      reason: `距离入职/上次调薪刚过 ${daysSince} 天，至少踏实干满 12 天考核期后再找领导谈晋升（还需 ${12 - daysSince} 天）。`,
+      nextJob: job,
+      raiseAmount: 0,
+    };
+  }
+  if (job.performance < 80) {
+    return {
+      approved: false,
+      reason: `当前绩效评分 ${job.performance}/100，在日程里多选「专注工作」或「主动揽活」刷到 80 分以上再来谈加薪！`,
+      nextJob: job,
+      raiseAmount: 0,
+    };
+  }
+
+  const nextLv = curLv + 1;
+  const pct = 0.14 + Math.min(0.08, (careerSkillLevel - 1) * 0.02 + (job.performance - 80) * 0.002);
+  const newSalary = Math.round((job.monthlySalary * (1 + pct)) / 100) * 100;
+  const raiseAmount = Math.max(500, newSalary - job.monthlySalary);
+  const cleanBaseTitle = job.title.replace(/^(资深·|高级·|团队负责·)/, '');
+  const nextTitle = `${PROMOTION_PREFIXES[nextLv]}${cleanBaseTitle}`;
+
+  return {
+    approved: true,
+    reason: `老板对你在项目上的交付（绩效 ${job.performance}）赞不绝口！正式晋升为「${nextTitle}」，月薪上涨 ¥${raiseAmount.toLocaleString()} → ¥${newSalary.toLocaleString()}/月！`,
+    nextJob: {
+      ...job,
+      title: nextTitle,
+      monthlySalary: newSalary,
+      promotionLevel: nextLv,
+      lastRaiseDay: currentDay,
+      performance: Math.max(72, job.performance - 8),
+    },
+    raiseAmount,
   };
 }
 

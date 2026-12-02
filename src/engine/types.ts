@@ -272,6 +272,8 @@ export interface ActiveJob {
   workDaysTotal: number;
   overtimeCount: number;
   evidenceCollected: string[];
+  promotionLevel?: number;
+  lastRaiseDay?: number;
 }
 
 export interface NpcProfile {
@@ -525,6 +527,12 @@ export interface GameState {
   marketIndex: number;
   purchasedLifestyleIds: string[];
   travelCount: number;
+  claimedQuestIds: string[];
+  partnerNpcId: string | null;
+  collectedCapsules: string[];
+  capsulePlaysToday: number;
+  capsuleLastDay: number;
+  soloStudioActive: boolean;
 }
 
 export interface BatchAdvanceSummary {

@@ -16,6 +16,8 @@ export const JobsScreen: React.FC = () => {
     negotiateAndAcceptOffer,
     resignCurrentJob,
     fileLaborDispute,
+    requestPromotion,
+    startSoloStudio,
     setToast,
   } = useGameStore();
 
@@ -222,13 +224,53 @@ export const JobsScreen: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="flex justify-end pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => requestPromotion()}
+                        className="cream-btn px-3.5 py-1.5 bg-[#FFE184] text-[#5A3E2B] text-xs font-black"
+                      >
+                        📈 申请升职加薪（当前职级 Lv.{(game.job.promotionLevel ?? 0) + 1}）
+                      </button>
+                    </div>
                     <button
                       onClick={resignCurrentJob}
                       className="px-3 py-1 rounded-full bg-[#FFFDF9] border border-[#D4B292] text-xs font-bold text-[#8A6852] hover:text-[#E97272] cursor-pointer"
                     >
                       办理离职（重新求职）
                     </button>
+                  </div>
+                </div>
+
+                {/* Solo Studio Entrepreneurship Milestone */}
+                <div className="cream-card-soft p-4 space-y-2.5 border border-[#C8A17E]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-black text-[#5A3E2B]">
+                        🎨 个人数字创意工作室（自由创业分红）
+                      </h4>
+                      <p className="text-[11px] text-[#7A5943]">
+                        满足 <strong>粉丝 ≥ 600</strong> 或 <strong>外包交付 ≥ 5 单</strong>（创业启动金 ¥12,000）即可注册成立，每月 1 号自动分红！
+                      </p>
+                    </div>
+                    {game.soloStudioActive ? (
+                      <span className="px-3 py-1 rounded-full bg-[#94D3A2] border border-[#5A3E2B] text-xs font-black text-[#26412B]">
+                        ✓ 工作室运营中（月分红收益）
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => {
+                          const res = startSoloStudio();
+                          if (!res.ok) setToast(res.message);
+                        }}
+                        className="cream-btn px-3.5 py-1.5 bg-[#94D3A2] text-[#26412B] text-xs font-black"
+                      >
+                        申请创办工作室 (-¥12,000)
+                      </button>
+                    )}
+                  </div>
+                  <div className="text-[11px] font-bold text-[#8A6852] num-tabular">
+                    当前进度：自媒体粉丝 {game.sideHustle.followers}/600 · 外包交付 {game.sideHustle.freelanceDone}/5 单
                   </div>
                 </div>
 

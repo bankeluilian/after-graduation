@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { CITIES } from '../../content/cities';
 import { MALL_ITEMS } from '../../content/items';
 import { NPC_PROFILES } from '../../content/npcs';
+import { CAPSULE_PRIZES, CapsulePrizeDef } from '../../content/quests';
+import { CityId } from '../../engine/types';
 import { settleAnnualTax, computeTotalNetWorth } from '../../engine/economy';
 import { ActiveScreen, useGameStore } from '../../store/gameStore';
 
@@ -91,12 +93,21 @@ export const PhoneDesktopScreen: React.FC = () => {
 
 // ================== 2. 社交圈与恋爱/人际 ==================
 export const SocialScreen: React.FC = () => {
-  const { game, replyToChat, chatWithNpc, goOnDateOrHangout, setToast } = useGameStore();
+  const {
+    game,
+    replyToChat,
+    chatWithNpc,
+    goOnDateOrHangout,
+    sendNpcGift,
+    invitePartnerCoLive,
+    setToast,
+  } = useGameStore();
   const [selectedNpc, setSelectedNpc] = useState<string>('roommate_sunny');
   const npcList = Object.values(NPC_PROFILES);
   const activeNpc = NPC_PROFILES[selectedNpc];
   const rel = game.npcs[selectedNpc];
   const msgs = game.chatMessages.filter((m) => m.npcId === selectedNpc);
+  const isCoLivingWithSelected = game.partnerNpcId === activeNpc.id;
 
   return (
     <div className="cream-card p-4 sm:p-5 space-y-4 animate-pop-in">
@@ -154,7 +165,7 @@ export const SocialScreen: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             <button
               onClick={() => {
                 const msg = chatWithNpc(activeNpc.id);
@@ -162,7 +173,7 @@ export const SocialScreen: React.FC = () => {
                   activeNpc.greetings[Math.floor(Math.random() * activeNpc.greetings.length)];
                 setToast(`${activeNpc.name.split('（')[0]}：「${greet}」(${msg})`);
               }}
-              className="cream-btn px-3 py-1 bg-[#FFFDF9] text-xs font-black text-[#5A3E2B]"
+              className="cream-btn px-2.5 py-1 bg-[#FFFDF9] text-xs font-black text-[#5A3E2B]"
             >
               💬 闲聊问候
             </button>
@@ -171,10 +182,45 @@ export const SocialScreen: React.FC = () => {
                 const res = goOnDateOrHangout(activeNpc.id);
                 if (!res.ok) setToast(res.message);
               }}
-              className="cream-btn px-3 py-1 bg-[#FF9494] text-white text-xs font-black"
+              className="cream-btn px-2.5 py-1 bg-[#FF9494] text-white text-xs font-black"
             >
               {activeNpc.canDate ? '☕ 约咖啡/约会 (-¥88)' : '🍜 请吃饭小聚 (-¥88)'}
             </button>
+            <button
+              onClick={() => {
+                const res = sendNpcGift(activeNpc.id, 'snack');
+                if (!res.ok) setToast(res.message);
+              }}
+              className="cream-btn px-2.5 py-1 bg-[#FFEED8] text-[#5A3E2B] text-xs font-black"
+            >
+              🧋 送甜品 (-¥58)
+            </button>
+            <button
+              onClick={() => {
+                const res = sendNpcGift(activeNpc.id, 'luxury');
+                if (!res.ok) setToast(res.message);
+              }}
+              className="cream-btn px-2.5 py-1 bg-[#FFE184] text-[#5A3E2B] text-xs font-black"
+            >
+              💐 送礼盒 (-¥188)
+            </button>
+            {activeNpc.canDate && (
+              isCoLivingWithSelected ? (
+                <span className="px-2.5 py-1 rounded-full bg-[#94D3A2] border border-[#5A3E2B] text-xs font-black text-[#26412B]">
+                  💞 已同居生活
+                </span>
+              ) : (rel?.affinity ?? 0) >= 75 && !game.partnerNpcId ? (
+                <button
+                  onClick={() => {
+                    const res = invitePartnerCoLive(activeNpc.id);
+                    if (!res.ok) setToast(res.message);
+                  }}
+                  className="cream-btn px-2.5 py-1 bg-[#94D3A2] text-[#26412B] text-xs font-black"
+                >
+                  💞 邀请同居（分担35%房租）
+                </button>
+              ) : null
+            )}
           </div>
         </div>
 
@@ -222,20 +268,23 @@ export const SocialScreen: React.FC = () => {
   );
 };
 
-// ================== 3. 生活商城（晚市折扣） & 二手集市 ==================
+// ================== 3. 生活商城（晚市折扣） & 奶油幸运扭蛋机 ==================
 export const ShopScreen: React.FC = () => {
-  const { game, buyMallItem, setToast } = useGameStore();
+  const { game, buyMallItem, playCapsuleMachine, setToast } = useGameStore();
+  const [lastPrize, setLastPrize] = useState<CapsulePrizeDef | null>(null);
   const isEvening =
     game.completedSlots.includes('afternoon') || game.completedSlots.includes('evening');
+  const playsUsed = game.capsuleLastDay === game.day ? game.capsulePlaysToday : 0;
+  const playsLeft = Math.max(0, 3 - playsUsed);
 
   return (
-    <div className="cream-card p-4 sm:p-5 space-y-4 animate-pop-in">
+    <div className="cream-card p-4 sm:p-5 space-y-5 animate-pop-in">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EAD3BA] pb-3">
         <div className="flex items-center gap-2">
           <img src="./assets/icons/life.png" alt="生活商城" className="w-8 h-8 object-contain" />
           <div>
             <h2 className="text-xl font-black text-[#5A3E2B]">生活商城 & 晚市生鲜超市</h2>
-            <p className="text-xs text-[#8A6852]">合理采购补给，照顾好饮食与生活品质</p>
+            <p className="text-xs text-[#8A6852]">合理采购补给，还能去周叔门口玩几局奶油扭蛋盲盒</p>
           </div>
         </div>
         <span
@@ -278,6 +327,64 @@ export const ShopScreen: React.FC = () => {
             </div>
           );
         })}
+      </div>
+
+      {/* Lucky Capsule Gacha Machine */}
+      <div className="cream-card-soft p-4 space-y-3 border-2 border-[#C8A17E]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-black text-[#5A3E2B]">
+              🎰 周叔便利店门口 · 奶油幸运扭蛋机
+            </h3>
+            <p className="text-xs text-[#7A5943]">
+              ¥38/次（今日剩余 <strong>{playsLeft}/3</strong> 次）· 集齐手办与隐藏款锦鲤福袋（已收集 {game.collectedCapsules.length}/{CAPSULE_PRIZES.length}）
+            </p>
+          </div>
+          <button
+            disabled={playsLeft <= 0}
+            onClick={() => {
+              const res = playCapsuleMachine();
+              if (!res.ok) {
+                setToast(res.message);
+              } else if (res.prize) {
+                setLastPrize(res.prize);
+              }
+            }}
+            className="cream-btn px-4 py-2 bg-[#FF9494] text-white text-xs font-black shrink-0"
+          >
+            {playsLeft > 0 ? '🎲 投币抽盲盒 (-¥38)' : '今日次数已用完'}
+          </button>
+        </div>
+
+        {lastPrize && (
+          <div className="p-3 rounded-2xl bg-[#FFFDF9] border-2 border-[#FFE184] flex items-center gap-3 animate-pop-in">
+            <span className="text-2xl">{lastPrize.emoji}</span>
+            <div className="text-xs">
+              <div className="font-black text-[#5A3E2B]">
+                刚刚抽中【{lastPrize.rarity}】{lastPrize.name}！
+              </div>
+              <div className="text-[#7A5943]">{lastPrize.description}</div>
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-1.5">
+          {CAPSULE_PRIZES.map((p) => {
+            const got = game.collectedCapsules.includes(p.id);
+            return (
+              <span
+                key={p.id}
+                className={`px-2.5 py-1 rounded-full border text-[11px] font-bold ${
+                  got
+                    ? 'bg-[#E5F6E8] border-[#82C692] text-[#26412B]'
+                    : 'bg-[#F5EDE4] border-[#DFBF9F] text-[#9A8575]'
+                }`}
+              >
+                {got ? `${p.emoji} ${p.name}` : `❓ ${p.rarity}未解锁`}
+              </span>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -556,20 +663,24 @@ export const PetScreen: React.FC = () => {
   );
 };
 
-// ================== 7. 城市地图 ==================
+// ================== 7. 城市地图与跨城高铁站 ==================
 export const CityMapScreen: React.FC = () => {
-  const { game, setActiveScreen } = useGameStore();
+  const { game, setActiveScreen, relocateToCity, setToast } = useGameStore();
   const city = CITIES[game.cityId];
+  const hasCar = Boolean(
+    game.ownedVehicle && (game.ownedVehicle.id === 'veh_suv' || game.ownedVehicle.id === 'veh_coupe')
+  );
+  const ticketCost = hasCar ? 120 : 380;
 
   const places = [
     {
       name: '居住区 · 我的小窝',
-      desc: game.ownedProperty
+      desc: game.ownedProperty && game.ownedProperty.cityId === game.cityId
         ? `自有房产：${game.ownedProperty.title}`
         : game.lease
         ? game.lease.houseTitle
         : '暂住青旅（点击看房）',
-      screen: (game.ownedProperty ? 'wealth' : 'housing') as ActiveScreen,
+      screen: (game.ownedProperty && game.ownedProperty.cityId === game.cityId ? 'wealth' : 'housing') as ActiveScreen,
       icon: './assets/icons/rent.png',
     },
     { name: '中央商业区 · 职场', desc: game.job ? game.job.companyName : '点击浏览校招岗位', screen: 'jobs' as const, icon: './assets/icons/job.png' },
@@ -581,32 +692,77 @@ export const CityMapScreen: React.FC = () => {
     { name: '公园与咖啡馆 · 社交', desc: '运动散步、约友聚会散心', screen: 'social' as const, icon: './assets/icons/social.png' },
   ];
 
+  const otherCities = Object.values(CITIES).filter((c) => c.id !== game.cityId);
+
   return (
-    <div className="cream-card p-4 sm:p-5 space-y-4 animate-pop-in">
-      <div className="flex items-center justify-between border-b border-[#EAD3BA] pb-3">
-        <div className="flex items-center gap-2">
-          <img src="./assets/icons/map.png" alt="地图" className="w-8 h-8 object-contain" />
-          <div>
-            <h2 className="text-xl font-black text-[#5A3E2B]">{city.name} · 城市生活地图</h2>
-            <p className="text-xs text-[#8A6852]">{city.tagline}</p>
+    <div className="space-y-4 animate-pop-in">
+      <div className="cream-card p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-[#EAD3BA] pb-3">
+          <div className="flex items-center gap-2">
+            <img src="./assets/icons/map.png" alt="地图" className="w-8 h-8 object-contain" />
+            <div>
+              <h2 className="text-xl font-black text-[#5A3E2B]">{city.name} · 城市生活地图</h2>
+              <p className="text-xs text-[#8A6852]">{city.tagline}</p>
+            </div>
           </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {places.map((p) => (
+            <button
+              key={p.name}
+              onClick={() => setActiveScreen(p.screen)}
+              className="cream-card-soft p-3.5 flex items-center gap-3 text-left hover:bg-[#FFEED8] transition cursor-pointer"
+            >
+              <img src={p.icon} alt={p.name} className="w-11 h-11 object-contain shrink-0" />
+              <div>
+                <div className="text-sm font-black text-[#5A3E2B]">{p.name}</div>
+                <div className="text-xs text-[#7A5943] mt-0.5">{p.desc}</div>
+              </div>
+            </button>
+          ))}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {places.map((p) => (
-          <button
-            key={p.name}
-            onClick={() => setActiveScreen(p.screen)}
-            className="cream-card-soft p-3.5 flex items-center gap-3 text-left hover:bg-[#FFEED8] transition cursor-pointer"
-          >
-            <img src={p.icon} alt={p.name} className="w-11 h-11 object-contain shrink-0" />
-            <div>
-              <div className="text-sm font-black text-[#5A3E2B]">{p.name}</div>
-              <div className="text-xs text-[#7A5943] mt-0.5">{p.desc}</div>
+      {/* Cross-City Relocation HSR Hub */}
+      <div className="cream-card p-4 sm:p-5 space-y-3">
+        <div>
+          <h3 className="text-base font-black text-[#5A3E2B]">
+            🚄 高铁站 · 跨城换城发展（{hasCar ? `自驾转场特惠 ¥${ticketCost}` : `车票 ¥${ticketCost}`}）
+          </h3>
+          <p className="text-xs text-[#7A5943] mt-0.5">
+            换一座城市体验不同物价、房价与岗位！存款、基金、车辆、宠物及名下房产（异地还能收租）全部保留，仅结清当前租房押金并结束本地坐班。
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {otherCities.map((c) => (
+            <div key={c.id} className="cream-card-soft p-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src={c.thumb}
+                  alt={c.name}
+                  className="w-14 h-11 rounded-xl object-cover border border-[#C8A17E] shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-black text-[#5A3E2B]">
+                    {c.name} · <span className="text-xs font-bold text-[#8A6852]">{c.alias}</span>
+                  </div>
+                  <div className="text-[11px] text-[#7A5943] truncate">{c.tagline}</div>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  const res = relocateToCity(c.id as CityId);
+                  if (!res.ok) setToast(res.message);
+                }}
+                className="cream-btn px-3 py-1.5 bg-[#FFE184] text-[#5A3E2B] text-xs font-black shrink-0 num-tabular"
+              >
+                去{c.name} (¥{ticketCost})
+              </button>
             </div>
-          </button>
-        ))}
+          ))}
+        </div>
       </div>
     </div>
   );
