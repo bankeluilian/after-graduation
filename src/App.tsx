@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { CITIES } from './content/cities';
 import { formatDateLabel } from './engine/clock';
+import { isSoundEnabled, playSfx, setSoundEnabled } from './engine/sound';
 import { ActiveScreen, useGameStore } from './store/gameStore';
 import {
   BatchSummaryModal,
@@ -14,12 +15,6 @@ import { PackingScreen } from './features/onboarding/PackingScreen';
 import { CitySelectScreen } from './features/onboarding/CitySelectScreen';
 import { HomeScreen } from './features/home/HomeScreen';
 import { ScheduleScreen } from './features/schedule/ScheduleScreen';
-import { JobsScreen } from './features/employment/JobsScreen';
-import { HousingScreen } from './features/housing/HousingScreen';
-import { FinanceScreen } from './features/economy/FinanceScreen';
-import { SkillsScreen } from './features/skills/SkillsScreen';
-import { WealthScreen } from './features/wealth/WealthScreen';
-import { computeTotalNetWorth } from './engine/economy';
 import {
   AlbumScreen,
   CityMapScreen,
@@ -32,6 +27,23 @@ import {
   SideHustleScreen,
   SocialScreen,
 } from './features/phone/PhoneAppsScreens';
+import { computeTotalNetWorth } from './engine/economy';
+
+const JobsScreen = lazy(() =>
+  import('./features/employment/JobsScreen').then((m) => ({ default: m.JobsScreen }))
+);
+const HousingScreen = lazy(() =>
+  import('./features/housing/HousingScreen').then((m) => ({ default: m.HousingScreen }))
+);
+const FinanceScreen = lazy(() =>
+  import('./features/economy/FinanceScreen').then((m) => ({ default: m.FinanceScreen }))
+);
+const SkillsScreen = lazy(() =>
+  import('./features/skills/SkillsScreen').then((m) => ({ default: m.SkillsScreen }))
+);
+const WealthScreen = lazy(() =>
+  import('./features/wealth/WealthScreen').then((m) => ({ default: m.WealthScreen }))
+);
 
 const WEATHER_EMOJI: Record<string, string> = {
   晴天: '☀️',
@@ -59,6 +71,14 @@ export const App: React.FC = () => {
     hydrateFromSave,
     resolvePendingEvent,
   } = useGameStore();
+  const [soundOn, setSoundOn] = useState<boolean>(() => isSoundEnabled());
+
+  const toggleSound = () => {
+    const next = !soundOn;
+    setSoundEnabled(next);
+    setSoundOn(next);
+    if (next) playSfx('click');
+  };
 
   useEffect(() => {
     void hydrateFromSave();
@@ -176,7 +196,16 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              onClick={toggleSound}
+              title={soundOn ? '关闭游戏音效' : '开启游戏音效'}
+              aria-label={soundOn ? '关闭游戏音效' : '开启游戏音效'}
+              className="cream-pill w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center text-xs bg-[#FFFDF9] hover:bg-[#FFEED8] cursor-pointer shrink-0"
+            >
+              {soundOn ? '🔊' : '🔇'}
+            </button>
+
             <div className="cream-pill px-2.5 sm:px-3 py-1 text-xs font-extrabold text-[#5A3E2B] flex items-center gap-1 bg-[#FFFDF9] num-tabular whitespace-nowrap">
               <span>{WEATHER_EMOJI[game.weather] ?? '☀️'}</span>
               <span>
@@ -262,7 +291,15 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {renderScreen()}
+          <Suspense
+            fallback={
+              <div className="cream-card p-6 text-center text-xs font-bold text-[#8A6852]">
+                正在打开功能界面...
+              </div>
+            }
+          >
+            {renderScreen()}
+          </Suspense>
         </main>
       </div>
 

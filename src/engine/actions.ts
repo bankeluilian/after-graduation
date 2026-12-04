@@ -9,7 +9,7 @@ import {
   TimeSlot,
 } from './types';
 import { applyTransaction, roundMoney } from './economy';
-import { isWorkday } from './clock';
+import { getWeeklyCityTrend, isWorkday } from './clock';
 import { nextInt } from './rng';
 
 export interface ActionDefinition {
@@ -572,37 +572,40 @@ export function executeSlotAction(
       break;
     }
     case 'exercise': {
+      const trendBonus = getWeeklyCityTrend(next.day).id === 'wellness' ? 4 : 0;
       const spaBoost = next.purchasedLifestyleIds.includes('life_spa_card') ? 5 : 0;
-      const sk = addSkillXp(next.skills, 'resilience', 20);
+      const sk = addSkillXp(next.skills, 'resilience', 20 + trendBonus * 2);
       next.skills = sk.skills;
       next.stats = applyStatsDelta(next.stats, {
         energy: -16 + spaBoost,
-        health: 6 + spaBoost,
-        mood: 10 + spaBoost,
-        stress: -12 - spaBoost,
+        health: 6 + spaBoost + Math.round(trendBonus / 2),
+        mood: 10 + spaBoost + trendBonus,
+        stress: -12 - spaBoost - trendBonus,
         hygiene: -10,
         sleepQuality: +8,
       });
-      summary = `去${spaBoost > 0 ? '会籍恒温健身SPA馆' : '附近公园'}锻炼放松，身心舒畅，压力 -${12 + spaBoost}、心情 +${10 + spaBoost}。`;
+      summary = `去${spaBoost > 0 ? '会籍恒温健身SPA馆' : '附近公园'}锻炼放松${trendBonus > 0 ? '（健康周加成）' : ''}，身心舒畅，压力 -${12 + spaBoost + trendBonus}、心情 +${10 + spaBoost + trendBonus}。`;
       break;
     }
     case 'meditate_rest': {
+      const trendBonus = getWeeklyCityTrend(next.day).id === 'wellness' ? 4 : 0;
       const spaBoost = next.purchasedLifestyleIds.includes('life_spa_card') ? 6 : 0;
-      const sk = addSkillXp(next.skills, 'resilience', 14);
+      const sk = addSkillXp(next.skills, 'resilience', 14 + trendBonus * 2);
       next.skills = sk.skills;
       next.stats = applyStatsDelta(next.stats, {
         energy: 16 + spaBoost,
-        mood: 8 + Math.round(spaBoost / 2),
-        stress: -14 - spaBoost,
+        mood: 8 + Math.round(spaBoost / 2) + trendBonus,
+        stress: -14 - spaBoost - trendBonus,
       });
-      summary = `窝在房间${spaBoost > 0 ? '享受SPA香氛护理与' : ''}静心听歌喝茶，精力 +${16 + spaBoost}、压力 -${14 + spaBoost}。`;
+      summary = `窝在房间${spaBoost > 0 ? '享受SPA香氛护理与' : ''}静心听歌喝茶${trendBonus > 0 ? '（健康周加成）' : ''}，精力 +${16 + spaBoost}、压力 -${14 + spaBoost + trendBonus}。`;
       break;
     }
     case 'parttime_delivery': {
       const badWeather = next.weather === '暴雨' || next.weather === '台风' || next.weather === '寒潮';
+      const trendMul = getWeeklyCityTrend(next.day).id === 'market' ? 1.15 : 1;
       const { value: bonus, nextState: s1 } = nextInt(next.rngState, 0, 35);
       next.rngState = s1;
-      const pay = (badWeather ? 115 : 85) + bonus;
+      const pay = Math.round(((badWeather ? 115 : 85) + bonus) * trendMul);
       addIncome(pay, 'part_time', '兼职跑腿/小时工收入');
       next.stats = applyStatsDelta(next.stats, {
         energy: -26,
@@ -610,18 +613,19 @@ export function executeSlotAction(
         stress: badWeather ? +10 : +5,
         hygiene: -12,
       });
-      summary = `${badWeather ? '顶着恶劣天气跑单补贴更高，' : ''}兼职顺利完成入账 ¥${pay}！`;
+      summary = `${badWeather ? '顶着恶劣天气跑单补贴更高，' : ''}兼职顺利完成入账 ¥${pay}${trendMul > 1 ? '（旺季周+15%）' : ''}！`;
       break;
     }
     case 'side_content': {
       const hasLaptop = next.packedItems.includes('laptop');
       const rigMul = next.purchasedLifestyleIds.includes('life_creator_rig') ? 1.3 : 1;
+      const trafficMul = getWeeklyCityTrend(next.day).id === 'traffic' ? 1.25 : 1;
       const { value: reach, nextState: s1 } = nextInt(next.rngState, 12, 48);
       next.rngState = s1;
-      const gainedFans = reach + Math.round(next.sideHustle.followers * 0.04);
+      const gainedFans = Math.round((reach + Math.round(next.sideHustle.followers * 0.04)) * trafficMul);
       const nextFollowers = next.sideHustle.followers + gainedFans;
       const baseAdRev = nextFollowers >= 300 ? Math.round(45 + nextFollowers * 0.08) : 18;
-      const adRev = Math.round(baseAdRev * rigMul);
+      const adRev = Math.round(baseAdRev * rigMul * trafficMul);
       addIncome(adRev, 'side_hustle', '内容创作激励/商单收益');
       next.sideHustle = {
         ...next.sideHustle,
@@ -633,16 +637,17 @@ export function executeSlotAction(
         energy: hasLaptop ? -15 : -22,
         mood: +6,
       });
-      summary = `发布了新图文/视频！涨粉 ${gainedFans}（总粉丝 ${nextFollowers}），入账激励 ¥${adRev}${rigMul > 1 ? '（工作站+30%）' : ''}。`;
+      summary = `发布了新图文/视频！涨粉 ${gainedFans}（总粉丝 ${nextFollowers}），入账激励 ¥${adRev}${rigMul > 1 || trafficMul > 1 ? '（流量/设备加成）' : ''}。`;
       break;
     }
     case 'side_freelance': {
       const finLv = next.skills.finance.level;
       const carLv = next.skills.career.level;
       const rigMul = next.purchasedLifestyleIds.includes('life_creator_rig') ? 1.3 : 1;
+      const trafficMul = getWeeklyCityTrend(next.day).id === 'traffic' ? 1.25 : 1;
       const { value: randPay, nextState: s1 } = nextInt(next.rngState, 120, 220);
       next.rngState = s1;
-      const income = Math.round(randPay * (1 + (carLv - 1) * 0.12 + (finLv - 1) * 0.08) * rigMul);
+      const income = Math.round(randPay * (1 + (carLv - 1) * 0.12 + (finLv - 1) * 0.08) * rigMul * trafficMul);
       addIncome(income, 'side_hustle', '自由职业外包接单');
       next.sideHustle = {
         ...next.sideHustle,
@@ -652,7 +657,7 @@ export function executeSlotAction(
       const sk = addSkillXp(next.skills, 'career', 14);
       next.skills = sk.skills;
       next.stats = applyStatsDelta(next.stats, { energy: -22, stress: +8 });
-      summary = `高质交付一份自由职业委托单，净赚 ¥${income}${rigMul > 1 ? '（工作站+30%）' : ''}！`;
+      summary = `高质交付一份自由职业委托单，净赚 ¥${income}${rigMul > 1 || trafficMul > 1 ? '（流量/设备加成）' : ''}！`;
       break;
     }
     case 'side_stall': {

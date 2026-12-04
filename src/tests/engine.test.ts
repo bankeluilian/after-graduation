@@ -58,7 +58,7 @@ import { LIFE_QUESTS } from '../content/quests';
 import { useGameStore } from '../store/gameStore';
 import { canScheduleActionInSlot, executeSlotAction } from '../engine/actions';
 import { resolvePlanForDay, runBatchDays, settleEndOfDay } from '../engine/settlement';
-import { advanceCalendar, rollCityWeather } from '../engine/clock';
+import { advanceCalendar, getWeeklyCityTrend, rollCityWeather } from '../engine/clock';
 
 describe('After Graduation Deterministic Simulation Engine', () => {
   it('enforces exact accounting identity: closing = opening + income - expense', () => {
@@ -643,5 +643,48 @@ describe('After Graduation Deterministic Simulation Engine', () => {
     expect(useGameStore.getState().game.cityId).toBe('shanghai');
     expect(useGameStore.getState().game.lease).toBeNull();
     expect(useGameStore.getState().game.accounts.housingDeposit).toBe(0);
+  });
+
+  it('cycles weekly city trends, runs pet care & talent contest, and restores JSON saves cleanly', async () => {
+    expect(getWeeklyCityTrend(1).id).toBe('traffic');
+    expect(getWeeklyCityTrend(8).id).toBe('discount');
+    expect(getWeeklyCityTrend(15).id).toBe('wellness');
+    expect(getWeeklyCityTrend(22).id).toBe('market');
+
+    const store = useGameStore.getState();
+    store.startNewGame();
+    const house = HOUSE_LISTINGS.find((h) => h.id === 'hz_yunqi_studio')!;
+    useGameStore.setState((prev) => ({
+      game: {
+        ...prev.game,
+        phase: 'playing',
+        day: 8, // discount week -> furniture 15% off!
+        accounts: { ...prev.game.accounts, cash: 10000 },
+      },
+    }));
+    expect(useGameStore.getState().signLease(house, 2000, [], []).ok).toBe(true);
+
+    // Furniture purchase during discount week pays 85% of ¥89 = ¥76
+    const cashBeforeFurn = useGameStore.getState().game.accounts.cash;
+    expect(useGameStore.getState().buyFurniture('lamp').ok).toBe(true);
+    expect(useGameStore.getState().game.accounts.cash).toBe(cashBeforeFurn - Math.round(89 * 0.85));
+
+    // Adopt pet, feed/bath care, and enter daily talent contest once per day
+    expect(useGameStore.getState().adoptPet('cat', '汤圆').ok).toBe(true);
+    expect(useGameStore.getState().carePet('feed').ok).toBe(true);
+    expect(useGameStore.getState().carePet('bath').ok).toBe(true);
+    const cashBeforeContest = useGameStore.getState().game.accounts.cash;
+    expect(useGameStore.getState().enterPetContest().ok).toBe(true);
+    expect(useGameStore.getState().game.accounts.cash).toBeGreaterThan(cashBeforeContest);
+    expect(useGameStore.getState().enterPetContest().ok).toBe(false);
+
+    // JSON save import validation & migration restore
+    expect((await useGameStore.getState().importSaveState('not json')).ok).toBe(false);
+    const snapshot = JSON.stringify(useGameStore.getState().game);
+    useGameStore.getState().startNewGame();
+    const restored = await useGameStore.getState().importSaveState(snapshot);
+    expect(restored.ok).toBe(true);
+    expect(useGameStore.getState().game.pet.name).toBe('汤圆');
+    expect(useGameStore.getState().game.phase).toBe('playing');
   });
 });

@@ -3,6 +3,7 @@ import { HouseDefect, HouseListing } from '../../engine/types';
 import { getHousesByCity, HOUSE_LISTINGS } from '../../content/houses';
 import { CITIES } from '../../content/cities';
 import { FURNITURE_CATALOG } from '../../content/items';
+import { getWeeklyCityTrend } from '../../engine/clock';
 import {
   getDefectRepairQuote,
   getRoomComfortTier,
@@ -573,6 +574,8 @@ export const HousingScreen: React.FC = () => {
                   (game.ownedProperty?.furnitureIds ?? game.lease?.furnitureIds ?? []).includes(
                     item.id
                   );
+                const isDiscountWeek = getWeeklyCityTrend(game.day).id === 'discount';
+                const finalPrice = isDiscountWeek ? Math.round(item.price * 0.85) : item.price;
                 return (
                   <div
                     key={item.id}
@@ -604,7 +607,7 @@ export const HousingScreen: React.FC = () => {
                         }}
                         className="cream-btn px-3 py-1.5 bg-[#FFE184] text-[#5A3E2B] text-xs font-black shrink-0 num-tabular"
                       >
-                        ¥{item.price} 购置
+                        {isDiscountWeek ? `85折 ¥${finalPrice}` : `¥${finalPrice} 购置`}
                       </button>
                     )}
                   </div>

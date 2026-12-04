@@ -533,6 +533,7 @@ export interface GameState {
   capsulePlaysToday: number;
   capsuleLastDay: number;
   soloStudioActive: boolean;
+  petContestLastDay?: number;
 }
 
 export interface BatchAdvanceSummary {

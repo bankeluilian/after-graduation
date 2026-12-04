@@ -117,6 +117,7 @@ export function migrateSaveEnvelope(env: SaveEnvelope): SaveEnvelope {
       capsulePlaysToday: env.state.capsulePlaysToday ?? 0,
       capsuleLastDay: env.state.capsuleLastDay ?? 1,
       soloStudioActive: env.state.soloStudioActive ?? false,
+      petContestLastDay: env.state.petContestLastDay ?? 0,
     },
   };
 }

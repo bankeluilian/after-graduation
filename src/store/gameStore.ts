@@ -63,8 +63,15 @@ import {
   purchaseVehicle,
   redeemInvestment,
 } from '../engine/wealth';
-import { formatDateLabel, isWorkday, rollCityWeather } from '../engine/clock';
-import { clearGameAuto, loadGameAuto, saveGameAuto, SAVE_VERSION } from '../storage/saveDb';
+import { formatDateLabel, getWeeklyCityTrend, isWorkday, rollCityWeather } from '../engine/clock';
+import { playSfx } from '../engine/sound';
+import {
+  clearGameAuto,
+  loadGameAuto,
+  migrateSaveEnvelope,
+  saveGameAuto,
+  SAVE_VERSION,
+} from '../storage/saveDb';
 
 export function createInitialGameState(seed = 20260701): GameState {
   const defaultCity = CITIES.hangzhou;
@@ -220,6 +227,7 @@ export function createInitialGameState(seed = 20260701): GameState {
     capsulePlaysToday: 0,
     capsuleLastDay: 1,
     soloStudioActive: false,
+    petContestLastDay: 0,
   };
 }
 
@@ -328,10 +336,13 @@ interface GameStore {
   sendNpcGift: (npcId: string, tier: 'snack' | 'luxury') => { ok: boolean; message: string };
   invitePartnerCoLive: (npcId: string) => { ok: boolean; message: string };
   adoptPet: (species: 'cat' | 'dog', name: string) => { ok: boolean; message: string };
+  carePet: (kind: 'feed' | 'bath') => { ok: boolean; message: string };
+  enterPetContest: () => { ok: boolean; message: string };
 
-  // Quests & Relocation
+  // Quests, Relocation & Save Restore
   claimLifeQuest: (questId: string) => { ok: boolean; message: string };
   relocateToCity: (targetCityId: CityId) => { ok: boolean; message: string };
+  importSaveState: (jsonText: string) => Promise<{ ok: boolean; message: string }>;
 
   // Events
   resolvePendingEvent: (choice: GameEventChoice) => string;
@@ -878,8 +889,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
     const item = FURNITURE_CATALOG.find((f) => f.id === furnitureId);
     if (!item) return { ok: false, reason: '未找到家具信息' };
-    if (s.game.accounts.cash + s.game.accounts.savings < item.price) {
-      return { ok: false, reason: `资金不足，购买「${item.name}」需要 ¥${item.price}` };
+    const isDiscountWeek = getWeeklyCityTrend(s.game.day).id === 'discount';
+    const finalPrice = isDiscountWeek ? Math.round(item.price * 0.85) : item.price;
+    if (s.game.accounts.cash + s.game.accounts.savings < finalPrice) {
+      return { ok: false, reason: `资金不足，购买「${item.name}」需要 ¥${finalPrice}` };
     }
     const ctx = {
       day: s.game.day,
@@ -891,10 +904,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       account: 'cash',
       type: 'expense',
       category: 'shopping',
-      amount: item.price,
-      title: `添置家具：${item.name}`,
+      amount: finalPrice,
+      title: `添置家具：${item.name}${isDiscountWeek ? '（软装节85折）' : ''}`,
     });
-    tx.accounts.assetsValue = roundMoney(tx.accounts.assetsValue + Math.round(item.price * 0.6));
+    tx.accounts.assetsValue = roundMoney(tx.accounts.assetsValue + Math.round(finalPrice * 0.6));
 
     const next: GameState = {
       ...s.game,
@@ -923,13 +936,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
           icon: item.icon,
           kind: 'furniture',
           quantity: 1,
-          resaleValue: Math.round(item.price * 0.55),
+          resaleValue: Math.round(finalPrice * 0.55),
           description: `提升房间舒适度 +${item.comfortBonus}`,
         },
       ],
     };
     persist(next);
-    set({ game: next, toast: `已布置「${item.name}」，家里更温馨啦（舒适度 +${item.comfortBonus}）！` });
+    playSfx('coin');
+    set({
+      game: next,
+      toast: `已布置「${item.name}」${isDiscountWeek ? `（本周85折 ¥${finalPrice}）` : ''}，家里更温馨啦（舒适度 +${item.comfortBonus}）！`,
+    });
     return { ok: true };
   },
 
@@ -970,6 +987,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       stats: applyStatsDelta(s.game.stats, { mood: +8, stress: -5 }),
     };
     persist(next);
+    playSfx('success');
     const lvTip = xpRes.leveledUpTo ? `（家居维修升至 Lv.${xpRes.leveledUpTo}！）` : '';
     set({
       game: next,
@@ -985,6 +1003,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const res = purchaseProperty({ state: s.game, def, mode });
     if (!res.ok) return { ok: false, reason: res.reason };
     persist(res.state);
+    playSfx('success');
     set({ game: res.state, toast: res.message ?? '置业成功！' });
     return { ok: true };
   },
@@ -994,6 +1013,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const res = prepayMortgage(s.game, amount);
     if (!res.ok) return { ok: false, reason: res.reason };
     persist(res.state);
+    playSfx('coin');
     set({ game: res.state, toast: res.message ?? '提前还贷成功！' });
     return { ok: true };
   },
@@ -1005,6 +1025,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const res = purchaseVehicle(s.game, def);
     if (!res.ok) return { ok: false, reason: res.reason };
     persist(res.state);
+    playSfx('success');
     set({ game: res.state, toast: res.message ?? '提车大吉！' });
     return { ok: true };
   },
@@ -1014,6 +1035,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const res = buyInvestment(s.game, productId, amount);
     if (!res.ok) return { ok: false, reason: res.reason };
     persist(res.state);
+    playSfx('coin');
     set({ game: res.state, toast: res.message ?? '申购成功！' });
     return { ok: true };
   },
@@ -1023,6 +1045,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const res = redeemInvestment(s.game, productId, ratio);
     if (!res.ok) return { ok: false, reason: res.reason };
     persist(res.state);
+    playSfx('coin');
     set({ game: res.state, toast: res.message ?? '赎回成功！' });
     return { ok: true };
   },
@@ -1506,6 +1529,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       stats: applyStatsDelta(s.game.stats, { mood: q.rewardMood }),
     };
     persist(next);
+    playSfx('coin');
     const message = `目标「${q.title}」达成！领取 ${q.rewardText}！`;
     set({ game: next, toast: message });
     return { ok: true, message };
@@ -1518,6 +1542,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
     const res = evaluatePromotionRequest(s.game.job, s.game.skills.career.level, s.game.day);
     if (!res.approved) {
+      playSfx('alert');
       set({ toast: res.reason });
       return { ok: false, message: res.reason };
     }
@@ -1531,6 +1556,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       achievements: nextAchievements,
     };
     persist(next);
+    playSfx('success');
     set({ game: next, toast: res.reason });
     return { ok: true, message: res.reason };
   },
@@ -1819,15 +1845,161 @@ export const useGameStore = create<GameStore>((set, get) => ({
       }),
     };
     persist(next);
+    playSfx('capsule');
     const msg = `${prize.emoji} 扭出了【${prize.rarity}】「${prize.name}」！${prize.description}`;
     set({ game: next, toast: msg });
     return { ok: true, message: msg, prize };
+  },
+
+  carePet: (kind) => {
+    const s = get();
+    if (!s.game.pet.adopted) {
+      return { ok: false, message: '还没领养宠物哦～' };
+    }
+    const cost = kind === 'bath' ? 25 : 18;
+    if (s.game.accounts.cash + s.game.accounts.savings < cost) {
+      return { ok: false, message: `余额不足 ¥${cost}` };
+    }
+    const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+    const tx = applyTransaction(s.game.accounts, s.game.ledger, ctx, {
+      account: 'cash',
+      type: 'expense',
+      category: 'pet',
+      amount: cost,
+      title: `宠爱「${s.game.pet.name}」：${kind === 'bath' ? '温水香波泡泡浴' : '鲜肉冻干加餐'}`,
+    });
+    const nextPet = {
+      ...s.game.pet,
+      hunger: Math.min(100, s.game.pet.hunger + (kind === 'feed' ? 32 : 4)),
+      hygiene: Math.min(100, s.game.pet.hygiene + (kind === 'bath' ? 36 : 0)),
+      mood: Math.min(100, s.game.pet.mood + 18),
+      intimacy: Math.min(100, s.game.pet.intimacy + (kind === 'feed' ? 6 : 5)),
+    };
+    const next: GameState = {
+      ...s.game,
+      accounts: tx.accounts,
+      ledger: tx.ledger,
+      pet: nextPet,
+      stats: applyStatsDelta(s.game.stats, { mood: +8, stress: -6 }),
+    };
+    persist(next);
+    playSfx('coin');
+    const msg =
+      kind === 'feed'
+        ? `「${nextPet.name}」吃光了鲜肉加餐，蹭蹭你的手心，亲密度升至 ${nextPet.intimacy}！`
+        : `洗完香香泡泡浴的「${nextPet.name}」毛发蓬松软乎乎，亲密度升至 ${nextPet.intimacy}！`;
+    set({ game: next, toast: msg });
+    return { ok: true, message: msg };
+  },
+
+  enterPetContest: () => {
+    const s = get();
+    if (!s.game.pet.adopted) {
+      return { ok: false, message: '需要先领养宠物才能报名参赛哦～' };
+    }
+    if ((s.game.petContestLastDay ?? 0) === s.game.day) {
+      return { ok: false, message: '今天已经带毛孩子登过社区舞台啦，明天再来比拼吧！' };
+    }
+    const { value: roll, nextState: s1 } = nextInt(s.game.rngState, 0, 29);
+    const score =
+      s.game.pet.intimacy * 0.45 +
+      s.game.pet.mood * 0.3 +
+      s.game.pet.hygiene * 0.25 +
+      roll;
+    const isChamp = score >= 88;
+    const isTop = score >= 68;
+    const prizeMoney = isChamp ? 220 : isTop ? 98 : 28;
+    const rankTitle = isChamp ? '🥇 全场萌宠之星冠军' : isTop ? '🥈 社区风采优胜奖' : '🎗️ 可爱参与鼓励奖';
+
+    const ctx = { day: s.game.day, year: s.game.year, month: s.game.month, dayOfMonth: s.game.dayOfMonth };
+    const tx = applyTransaction(s.game.accounts, s.game.ledger, ctx, {
+      account: 'cash',
+      type: 'income',
+      category: 'bonus',
+      amount: prizeMoney,
+      title: `社区萌宠才艺赛（${s.game.pet.name} · ${rankTitle}）`,
+    });
+
+    const nextAchievements =
+      isChamp && !s.game.achievements.includes('冠军萌宠')
+        ? [...s.game.achievements, '冠军萌宠']
+        : s.game.achievements;
+    const nextAlbum =
+      isChamp && !s.game.album.some((a) => a.id === 'pet_champ')
+        ? [
+            {
+              id: 'pet_champ',
+              day: s.game.day,
+              dateLabel: formatDateLabel(s.game.year, s.game.month, s.game.dayOfMonth, s.game.weekdayIndex),
+              title: `冠军毛孩子「${s.game.pet.name}」`,
+              caption: `站在社区草坪领奖台上摇尾巴/踩奶的「${s.game.pet.name}」拿下了全场最高欢呼！`,
+              category: '宠物' as const,
+              image: './assets/stickers/cat_peek.png',
+            },
+            ...s.game.album,
+          ]
+        : s.game.album;
+
+    const next: GameState = {
+      ...s.game,
+      rngState: s1,
+      accounts: tx.accounts,
+      ledger: tx.ledger,
+      petContestLastDay: s.game.day,
+      pet: {
+        ...s.game.pet,
+        intimacy: Math.min(100, s.game.pet.intimacy + 8),
+        mood: Math.min(100, s.game.pet.mood + 10),
+      },
+      achievements: nextAchievements,
+      album: nextAlbum,
+      stats: applyStatsDelta(s.game.stats, { mood: +14, stress: -10 }),
+    };
+    persist(next);
+    playSfx(isChamp ? 'success' : 'coin');
+    const msg = `${rankTitle}！「${s.game.pet.name}」赢得罐头奖金 ¥${prizeMoney}，亲密度 +8！`;
+    set({ game: next, toast: msg });
+    return { ok: true, message: msg };
+  },
+
+  importSaveState: async (jsonText) => {
+    try {
+      const parsed = JSON.parse(jsonText) as GameState;
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        !parsed.character ||
+        !parsed.accounts ||
+        !parsed.stats
+      ) {
+        return { ok: false, message: 'JSON 存档格式无效，请确认是从本游戏导出的存档文件。' };
+      }
+      const migrated = migrateSaveEnvelope({
+        version: SAVE_VERSION,
+        savedAt: new Date().toISOString(),
+        state: { ...parsed, phase: 'playing' },
+      });
+      await saveGameAuto(migrated.state);
+      playSfx('success');
+      set({
+        game: migrated.state,
+        hasSavedGame: true,
+        activeScreen: 'home',
+        lastSettlementNotices: [],
+        lastBatchSummary: null,
+        toast: `成功导入恢复存档：${migrated.state.character.name} · 第${migrated.state.day}天！`,
+      });
+      return { ok: true, message: '导入存档成功！' };
+    } catch {
+      return { ok: false, message: '读取 JSON 文件失败，请检查文件内容是否损坏。' };
+    }
   },
 
   resolvePendingEvent: (choice) => {
     const s = get();
     const { state: next, message } = resolveEventChoice(s.game, choice);
     persist(next);
+    playSfx('click');
     set({ game: next, toast: message });
     return message;
   },

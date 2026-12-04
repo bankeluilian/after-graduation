@@ -569,9 +569,10 @@ export const GovServiceScreen: React.FC = () => {
 
 // ================== 6. 宠物领养与照护 ==================
 export const PetScreen: React.FC = () => {
-  const { game, adoptPet, setToast, setActiveScreen } = useGameStore();
+  const { game, adoptPet, carePet, enterPetContest, setToast, setActiveScreen } = useGameStore();
   const [petName, setPetName] = useState('年糕');
   const [species, setSpecies] = useState<'cat' | 'dog'>('cat');
+  const contestedToday = (game.petContestLastDay ?? 0) === game.day;
 
   return (
     <div className="cream-card p-4 sm:p-5 space-y-4 animate-pop-in">
@@ -579,7 +580,7 @@ export const PetScreen: React.FC = () => {
         <img src="./assets/icons/pet.png" alt="宠物" className="w-8 h-8 object-contain" />
         <div>
           <h2 className="text-xl font-black text-[#5A3E2B]">毛孩子小窝 · 宠物系统</h2>
-          <p className="text-xs text-[#8A6852]">养宠是一份长期的陪伴与照护责任，房东允许即可领养</p>
+          <p className="text-xs text-[#8A6852]">养宠是一份长期的陪伴与照护责任，房东允许或自有房产即可领养</p>
         </div>
       </div>
 
@@ -607,6 +608,38 @@ export const PetScreen: React.FC = () => {
               </div>
             ))}
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <button
+              onClick={() => {
+                const res = carePet('feed');
+                if (!res.ok) setToast(res.message);
+              }}
+              className="cream-btn py-2 px-3 bg-[#FFEED8] text-[#5A3E2B] text-xs font-black"
+            >
+              🍖 喂鲜肉零食 (-¥18)
+            </button>
+            <button
+              onClick={() => {
+                const res = carePet('bath');
+                if (!res.ok) setToast(res.message);
+              }}
+              className="cream-btn py-2 px-3 bg-[#E5F6E8] text-[#26412B] text-xs font-black"
+            >
+              🛁 温水泡泡浴 (-¥25)
+            </button>
+            <button
+              disabled={contestedToday}
+              onClick={() => {
+                const res = enterPetContest();
+                if (!res.ok) setToast(res.message);
+              }}
+              className="cream-btn py-2 px-3 bg-[#FF9494] text-white text-xs font-black"
+            >
+              {contestedToday ? '✓ 今日才艺赛已参加' : '🏆 社区萌宠才艺赛'}
+            </button>
+          </div>
+
           <button
             onClick={() => setActiveScreen('schedule')}
             className="cream-btn w-full py-2.5 bg-[#FFE184] text-[#5A3E2B] text-xs font-black"
@@ -619,7 +652,7 @@ export const PetScreen: React.FC = () => {
           <div className="flex items-center gap-3">
             <img src="./assets/stickers/cat_peek.png" alt="领养" className="w-16 h-12 object-contain" />
             <div className="text-xs text-[#6E503C]">
-              领养需要：<strong>已签约稳定租房</strong> 且 <strong>房东允许养宠物</strong>，首套疫苗驱虫与猫砂用具花费 <strong>¥220</strong>。
+              领养需要：<strong>有稳定租房（房东允许）或购置自有房产</strong>，首套疫苗驱虫与猫砂用具花费 <strong>¥220</strong>。
             </div>
           </div>
           <div className="flex flex-wrap gap-2 items-center">
@@ -809,7 +842,7 @@ export const AlbumScreen: React.FC = () => {
 
 // ================== 9. 我的档案、成就与存档重置 ==================
 export const ProfileScreen: React.FC = () => {
-  const { game, resetAllAndRestart, setToast } = useGameStore();
+  const { game, resetAllAndRestart, importSaveState, setToast } = useGameStore();
   const city = CITIES[game.cityId];
   const netWorth = computeTotalNetWorth(game);
 
@@ -823,6 +856,30 @@ export const ProfileScreen: React.FC = () => {
     URL.revokeObjectURL(url);
     setToast('已导出当前人生存档 JSON 备份！');
   };
+
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const txt = typeof reader.result === 'string' ? reader.result : '';
+      const res = await importSaveState(txt);
+      if (!res.ok) setToast(res.message);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const stageTitle =
+    netWorth >= 1_000_000
+      ? '✨ 百万新贵生活家'
+      : game.ownedProperty
+      ? '🏡 扎根城市的买房一族'
+      : game.soloStudioActive
+      ? '🎨 自由创意工作室主理人'
+      : game.job
+      ? `💼 ${game.job.title}`
+      : '🌱 怀揣梦想的城市新人';
 
   return (
     <div className="cream-card p-4 sm:p-5 space-y-4 animate-pop-in">
@@ -841,6 +898,40 @@ export const ProfileScreen: React.FC = () => {
         </div>
       </div>
 
+      {/* Life Stage Summary Card */}
+      <div className="cream-card-soft p-4 space-y-2.5">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <span className="text-sm font-black text-[#5A3E2B]">🪪 都市生涯名片</span>
+          <span className="px-2.5 py-0.5 rounded-full bg-[#FFE184] border border-[#5A3E2B] text-xs font-black text-[#5A3E2B]">
+            {stageTitle}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-center num-tabular">
+          <div className="bg-[#FFFDF9] p-2 rounded-xl border border-[#EAD3BA]">
+            <div className="text-[10px] text-[#8A6852]">住房/置业</div>
+            <div className="font-black text-[#5A3E2B] truncate">
+              {game.ownedProperty ? game.ownedProperty.title : game.lease ? game.lease.houseType : '暂住青旅'}
+            </div>
+          </div>
+          <div className="bg-[#FFFDF9] p-2 rounded-xl border border-[#EAD3BA]">
+            <div className="text-[10px] text-[#8A6852]">座驾与出行</div>
+            <div className="font-black text-[#5A3E2B] truncate">
+              {game.ownedVehicle ? game.ownedVehicle.name : '地铁公交'}
+            </div>
+          </div>
+          <div className="bg-[#FFFDF9] p-2 rounded-xl border border-[#EAD3BA]">
+            <div className="text-[10px] text-[#8A6852]">旅游 / 盲盒图鉴</div>
+            <div className="font-black text-[#5A3E2B]">
+              {game.travelCount} 次 / {game.collectedCapsules.length}/{CAPSULE_PRIZES.length}
+            </div>
+          </div>
+          <div className="bg-[#FFFDF9] p-2 rounded-xl border border-[#EAD3BA]">
+            <div className="text-[10px] text-[#8A6852]">成长清单进度</div>
+            <div className="font-black text-[#4D9B5F]">{game.claimedQuestIds.length}/8</div>
+          </div>
+        </div>
+      </div>
+
       <div className="cream-card-soft p-4 space-y-2">
         <div className="text-sm font-black text-[#5A3E2B]">🏆 已达成人生里程碑</div>
         <div className="flex flex-wrap gap-2">
@@ -856,9 +947,9 @@ export const ProfileScreen: React.FC = () => {
       </div>
 
       <div className="cream-card-soft p-4 space-y-3">
-        <div className="text-sm font-black text-[#5A3E2B]">💾 存档备份与重开</div>
+        <div className="text-sm font-black text-[#5A3E2B]">💾 存档备份、恢复与重开</div>
         <p className="text-xs text-[#7A5943]">
-          游戏每次行动与跨天都会自动保存至浏览器本地 IndexedDB（版本号 v{game.version}），刷新页面不会丢失进度。
+          游戏每次行动与跨天都会自动保存至浏览器本地 IndexedDB（版本号 v{game.version}）；支持导出 JSON 存档跨设备导入恢复。
         </p>
         <div className="flex flex-wrap gap-2.5">
           <button
@@ -867,6 +958,15 @@ export const ProfileScreen: React.FC = () => {
           >
             导出 JSON 存档备份
           </button>
+          <label className="cream-btn px-4 py-2 bg-[#FFE184] text-[#5A3E2B] text-xs font-black inline-flex items-center">
+            <span>导入 JSON 恢复</span>
+            <input
+              type="file"
+              accept=".json,application/json"
+              onChange={handleImportFile}
+              className="hidden"
+            />
+          </label>
           <button
             onClick={() => {
               if (window.confirm('确定要清空当前进度，重新从大学宿舍开启新的人生吗？')) {

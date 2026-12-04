@@ -116,3 +116,46 @@ export function rollCityWeather(
 export function formatDateLabel(year: number, month: number, dayOfMonth: number, weekdayIndex: number): string {
   return `第${year}年 ${month}月${dayOfMonth}日 (周${WEEKDAY_LABELS[weekdayIndex] ?? '一'})`;
 }
+
+export type WeeklyTrendId = 'traffic' | 'discount' | 'wellness' | 'market';
+
+export interface WeeklyCityTrend {
+  id: WeeklyTrendId;
+  weekIndex: number;
+  title: string;
+  badge: string;
+  effectText: string;
+}
+
+const WEEKLY_TRENDS: Omit<WeeklyCityTrend, 'weekIndex'>[] = [
+  {
+    id: 'traffic',
+    title: '内容创作者流量扶持周',
+    badge: '🎬 副业创收 +25%',
+    effectText: '本周发自媒体与自由职业外包单价提升 25%，适合下班多攒创收！',
+  },
+  {
+    id: 'discount',
+    title: '全城软装家居焕新节',
+    badge: '🛋️ 家具全场 85 折',
+    effectText: '本周在「安居家 · 房间装修」购置所有软装家具享 85 折特惠！',
+  },
+  {
+    id: 'wellness',
+    title: '都市健康森呼吸行动周',
+    badge: '🌿 运动减压 +25%',
+    effectText: '本周锻炼与静心休息额外多回心情并更快降压！',
+  },
+  {
+    id: 'market',
+    title: '数字产业与兼职旺季周',
+    badge: '📈 兼职补贴 +15%',
+    effectText: '本周兼职跑腿补贴提升 15%，指数基金景气度小幅看暖！',
+  },
+];
+
+export function getWeeklyCityTrend(dayNumber: number): WeeklyCityTrend {
+  const weekIndex = Math.max(0, Math.floor((dayNumber - 1) / 7));
+  const tpl = WEEKLY_TRENDS[weekIndex % WEEKLY_TRENDS.length];
+  return { ...tpl, weekIndex: weekIndex + 1 };
+}

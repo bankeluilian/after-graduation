@@ -20,7 +20,7 @@ import {
   PropertyOwnership,
 } from './types';
 import { addSkillXp, applyStatsDelta } from './actions';
-import { formatDateLabel } from './clock';
+import { formatDateLabel, getWeeklyCityTrend } from './clock';
 
 export interface PropertyQuote {
   totalPrice: number;
@@ -705,9 +705,10 @@ export function tickDailyInvestments(state: GameState): {
   // Smooth bounded macro market index movement (-2.6% .. +2.9% daily swing)
   const { value: macroRoll, nextState: s1 } = nextInt(rngState, -26, 29);
   rngState = s1;
-  // Slightly positive mean-reverting bias so index doesn't drift below 720 or above 1650 permanently
+  // Slightly positive mean-reverting bias + weekly tech/market trend boost
+  const weeklyBoost = getWeeklyCityTrend(state.day).id === 'market' ? 0.0015 : 0;
   const revertBias =
-    state.marketIndex < 880 ? 0.004 : state.marketIndex > 1380 ? -0.003 : 0.0005;
+    (state.marketIndex < 880 ? 0.004 : state.marketIndex > 1380 ? -0.003 : 0.0005) + weeklyBoost;
   const marketPct = macroRoll / 1000 + revertBias;
   const nextMarketIndex = Math.max(700, Math.min(1800, roundMoney(state.marketIndex * (1 + marketPct))));
 

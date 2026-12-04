@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ActionId, TimeSlot } from '../../engine/types';
 import { ACTION_CATALOG, canScheduleActionInSlot } from '../../engine/actions';
-import { advanceCalendar, isWorkday, TIME_SLOT_META, WEEKDAY_LABELS } from '../../engine/clock';
+import { advanceCalendar, getWeeklyCityTrend, isWorkday, TIME_SLOT_META, WEEKDAY_LABELS } from '../../engine/clock';
 import { useGameStore } from '../../store/gameStore';
 
 const SLOTS: TimeSlot[] = ['morning', 'afternoon', 'evening', 'lateNight'];
@@ -43,6 +43,7 @@ export const ScheduleScreen: React.FC = () => {
 
   const actionList = Object.values(ACTION_CATALOG);
   const categories = ['全部', '职场', '求职', '生活', '成长', '副业', '社交'];
+  const weeklyTrend = getWeeklyCityTrend(game.day);
 
   return (
     <div className="space-y-4 animate-pop-in">
@@ -56,6 +57,17 @@ export const ScheduleScreen: React.FC = () => {
           <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#FFF2DF] border border-[#DFBF9F]">
             {onWorkday ? '💼 今日工作日（白天上班）' : '🌿 今日自由支配'}
           </span>
+        </div>
+
+        {/* Weekly City Trend Banner */}
+        <div className="mb-3 px-3 py-2 rounded-2xl bg-[#FFF4CC] border border-[#C8A17E] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="px-2 py-0.5 rounded-full bg-[#FFE184] border border-[#5A3E2B] text-[10px] font-black text-[#5A3E2B]">
+              第{weeklyTrend.weekIndex}周 · {weeklyTrend.badge}
+            </span>
+            <span className="font-black text-[#5A3E2B]">{weeklyTrend.title}</span>
+          </div>
+          <span className="text-[11px] font-semibold text-[#7A5943]">{weeklyTrend.effectText}</span>
         </div>
 
         {/* 7-day date strip */}
